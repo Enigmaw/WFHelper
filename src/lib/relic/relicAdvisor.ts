@@ -37,9 +37,12 @@ const TIER_ORDER: PrimeTier[] = ["must", "S", "A", "B", "?"];
 const MIN_REFINE_GAIN = 3;
 
 const tierTable = primeTiers.tiers as Record<string, string>;
-const mustHave = new Set(primeTiers.mustHave);
 
-export function primeTierOf(itemName: string): PrimeTier {
+/** The shipped tier, or "must" when the player starred the item themselves. */
+export function primeTierOf(
+  itemName: string,
+  mustHave: ReadonlySet<string> = new Set(),
+): PrimeTier {
   if (mustHave.has(itemName)) return "must";
   const raw = tierTable[itemName];
   return raw === "S" || raw === "A" || raw === "B" ? raw : "?";
@@ -84,6 +87,10 @@ export interface SetTarget {
   /** Chance the owned relics finish the set, one open each. */
   completionChance: number | null;
   parts: PartPlan[];
+}
+
+function isResourceComponent(component: ComponentInfo): boolean {
+  return /^orokin cell$/i.test(component.name.trim());
 }
 
 export function hydrateAdvisorComponents(
@@ -163,14 +170,19 @@ export function buildRelicTargets(
   items: readonly AdvisorItem[],
   relicDb: RelicDatabase | null,
   ownedCounts: OwnedCounts,
+  mustHave: ReadonlySet<string> = new Set(),
 ): SetTarget[] {
   if (!relicDb) return [];
   const pools = buildOwnedRelicPools(relicDb, ownedCounts);
   const targets: SetTarget[] = [];
 
-  for (const item of items) {
-    if (!item.isPrime || item.components.length === 0) continue;
-    if (item.status === "mastered" || item.owned || item.currentlyOwned) continue;
+  for (const source of items) {
+    if (!source.isPrime) continue;
+    // Orokin Cells are a resource every Warframe asks for, not a part to farm.
+    const components = source.components.filter((component) => !isResourceComponent(component));
+    if (components.length === 0) continue;
+    if (source.status === "mastered" || source.owned || source.currentlyOwned) continue;
+    const item: AdvisorItem = { ...source, components };
 
     const missing = missingMasteryComponents(item.components);
     if (missing.length === 0) continue;
@@ -190,7 +202,7 @@ export function buildRelicTargets(
     if (coveredParts === 0) continue;
 
     const partsMissing = missing.reduce((sum, entry) => sum + entry.count, 0);
-    const tier = primeTierOf(item.name);
+    const tier = primeTierOf(item.name, mustHave);
     const coverage = coveredParts / parts.length;
     const completion = calculateOwnedRelicCompletion(item, pools);
 
@@ -198,7 +210,10 @@ export function buildRelicTargets(
       item,
       tier,
       score: TIER_WEIGHT[tier] * easeWeight(partsMissing) * (0.4 + 0.6 * coverage),
-      partsTotal: item.components.length,
+      partsTotal: components.reduce(
+        (sum, component) => sum + Math.max(1, component.itemCount || 1),
+        0,
+      ),
       partsMissing,
       uncoveredParts: parts.length - coveredParts,
       completionChance: completion?.probability ?? null,

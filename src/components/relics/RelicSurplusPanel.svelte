@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tr } from "../../lib/i18n.js";
-  import { QUALITY_MODES } from "../../lib/relic.js";
+  import { fissureTierClass, QUALITY_MODES, RELIC_ICON_PATHS } from "../../lib/relic.js";
   import type { RewardNeedReason } from "../../lib/relic/rewardNeed.js";
   import type { SurplusRelic } from "../../lib/relic/relicAdvisor.js";
   import type { RelicGroup } from "../../types/relics.js";
@@ -30,6 +30,12 @@
 
   const shown = $derived(relics.filter((entry) => tier === "all" || entry.group.tier === tier));
   const totalCopies = $derived(shown.reduce((sum, entry) => sum + entry.ownedTotal, 0));
+  function relicIcon(group: RelicGroup): string {
+    return (
+      group.imageUrl || RELIC_ICON_PATHS[fissureTierClass(group.tier)] || RELIC_ICON_PATHS.default
+    );
+  }
+
   const tiers = ["Lith", "Meso", "Neo", "Axi", "Requiem"];
 </script>
 
@@ -63,9 +69,14 @@
     {#each shown as entry (entry.group.key)}
       <article class="rounded border border-border-subtle p-3" data-relic-surplus={entry.group.key}>
         <header class="mb-2 flex flex-wrap items-center gap-2">
-          <button type="button" class="btn-secondary btn-sm" onclick={() => openRelic(entry.group)}>
-            {entry.group.tier}
-            {entry.group.code}
+          <button type="button" class="advisor-relic" onclick={() => openRelic(entry.group)}>
+            <img
+              src={relicIcon(entry.group)}
+              alt=""
+              class="h-6 w-6 object-contain"
+              loading="lazy"
+            />
+            {entry.group.name}
           </button>
           <span class="text-sm text-text-secondary tabular-nums">
             {QUALITY_MODES.filter((quality) => entry.ownedByQuality[quality] > 0)
@@ -75,9 +86,12 @@
               )
               .join(" · ")}
           </span>
-          {#if entry.group.vaulted}
-            <span class="ml-auto text-xs text-text-muted">{$tr("common.vaulted")}</span>
-          {/if}
+          <span
+            class="vault-badge vault-badge--inline ml-auto"
+            class:vault-badge--open={!entry.group.vaulted}
+            title={entry.group.vaulted ? $tr("common.vaulted") : $tr("common.unvaulted")}
+            >{entry.group.vaulted ? "V" : "U"}</span
+          >
         </header>
         <ul class="m-0 flex list-none flex-col gap-0.5 p-0 text-xs">
           {#each entry.rewards as { reward, reason } (reward.name)}
@@ -91,3 +105,22 @@
     {/each}
   </div>
 {/if}
+
+<style>
+  .advisor-relic {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+    font-family: var(--font-display);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .advisor-relic:hover {
+    text-decoration: underline;
+  }
+</style>

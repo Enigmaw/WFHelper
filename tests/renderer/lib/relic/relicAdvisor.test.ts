@@ -82,7 +82,8 @@ const NOISE = ["Forma Blueprint", "Filler A", "Filler B", "Filler C", "Filler D"
 
 describe("primeTierOf", () => {
   it("ranks must-haves above S and defaults to unrated", () => {
-    expect(primeTierOf("Saryn Prime")).toBe("must");
+    expect(primeTierOf("Saryn Prime")).toBe("S");
+    expect(primeTierOf("Saryn Prime", new Set(["Saryn Prime"]))).toBe("must");
     expect(primeTierOf("Rhino Prime")).toBe("A");
     expect(primeTierOf("Nobody Prime")).toBe("?");
   });
@@ -159,6 +160,29 @@ describe("buildRelicTargets", () => {
     const option = buildRelicTargets([rhino], rareDb, counts)[0].parts[0].options[0];
     expect(option.openQuality).toBe("flawless");
     expect(option.openChance).toBe(6);
+  });
+
+  it("ignores Orokin Cells and counts every copy a weapon part needs", () => {
+    const kamas = setItem("Dual Kamas Prime", [
+      part("Dual Kamas Prime Blueprint"),
+      part("Dual Kamas Prime Blade", { itemCount: 2 }),
+      part("Dual Kamas Prime Handle"),
+      part("Orokin Cell"),
+    ]);
+    const kamasDb: RelicDatabase = {
+      groups: { K: group("K", ["Dual Kamas Prime Blade", ...NOISE]) },
+      byUniqueName: {},
+    };
+    const [target] = buildRelicTargets([kamas], kamasDb, { K: owned("K") });
+    expect(target.partsTotal).toBe(4);
+    expect(target.partsMissing).toBe(4);
+    expect(target.parts.map((p) => p.component.name)).not.toContain("Orokin Cell");
+  });
+
+  it("promotes a starred set to must-have", () => {
+    const rhino = setItem("Rhino Prime", [part("Rhino Prime Chassis Blueprint")]);
+    const [target] = buildRelicTargets([rhino], db, { L1: owned("L1") }, new Set(["Rhino Prime"]));
+    expect(target.tier).toBe("must");
   });
 
   it("leaves finished and mastered sets out", () => {
