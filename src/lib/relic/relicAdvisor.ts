@@ -1,0 +1,266 @@
+import { componentUniqueNameAliases } from "../../../config/shared/componentNames.js";
+import primeTiers from "../../data/primeTiers.json";
+import {
+  calculateOwnedRelicCompletion,
+  buildOwnedRelicPools,
+  componentMatcher,
+  matchingComponentIndex,
+  missingMasteryComponents,
+  type MasteryRoadmapSourceItem,
+} from "../masteryRoadmap.js";
+import { rewardNeedReason, type RewardNeedContext, type RewardNeedReason } from "./rewardNeed.js";
+import { QUALITY_MODES } from "./relicConstants.js";
+import type { ComponentInfo } from "../../types/inventory.js";
+import type {
+  OwnedCounts,
+  RelicDatabase,
+  RelicGroup,
+  RelicQuality,
+  RelicReward,
+} from "../../types/relics.js";
+
+export type PrimeTier = "must" | "S" | "A" | "B" | "?";
+
+/** Void Traces a refinement costs in total, from an intact relic. */
+const REFINE_TRACE_COST: Record<RelicQuality, number> = {
+  intact: 0,
+  exceptional: 25,
+  flawless: 50,
+  radiant: 100,
+};
+
+const TIER_WEIGHT: Record<PrimeTier, number> = { must: 6, S: 4, A: 2.5, B: 1.4, "?": 1 };
+const TIER_ORDER: PrimeTier[] = ["must", "S", "A", "B", "?"];
+
+/** A radiant refine must at least add this many points of drop chance, or the
+ *  traces buy nothing (a radiant common is worse than an intact one). */
+const MIN_REFINE_GAIN = 3;
+
+const tierTable = primeTiers.tiers as Record<string, string>;
+const mustHave = new Set(primeTiers.mustHave);
+
+export function primeTierOf(itemName: string): PrimeTier {
+  if (mustHave.has(itemName)) return "must";
+  const raw = tierTable[itemName];
+  return raw === "S" || raw === "A" || raw === "B" ? raw : "?";
+}
+
+export function primeTierRank(tier: PrimeTier): number {
+  return TIER_ORDER.indexOf(tier);
+}
+
+export interface AdvisorItem extends MasteryRoadmapSourceItem {
+  isPrime: boolean;
+}
+
+interface RelicOption {
+  group: RelicGroup;
+  ownedByQuality: Record<RelicQuality, number>;
+  ownedTotal: number;
+  /** The quality the player should open now, the best chance among owned ones. */
+  openQuality: RelicQuality;
+  openChance: number;
+  /** Radiant chance for the same part; null when the relic has no radiant data. */
+  radiantChance: number | null;
+  /** Set when refining a copy to radiant pays off. */
+  refine: { to: RelicQuality; traces: number; gain: number } | null;
+}
+
+export interface PartPlan {
+  component: ComponentInfo;
+  /** Copies still to find. */
+  missing: number;
+  options: RelicOption[];
+}
+
+export interface SetTarget {
+  item: AdvisorItem;
+  tier: PrimeTier;
+  score: number;
+  partsTotal: number;
+  partsMissing: number;
+  /** Missing parts with no owned relic to open for them. */
+  uncoveredParts: number;
+  /** Chance the owned relics finish the set, one open each. */
+  completionChance: number | null;
+  parts: PartPlan[];
+}
+
+export function hydrateAdvisorComponents(
+  components: readonly ComponentInfo[],
+  building: ReadonlySet<string>,
+  blueprintHeld: (component: ComponentInfo) => boolean,
+): ComponentInfo[] {
+  return components.map((component) => ({
+    ...component,
+    building: component.uniqueName
+      ? componentUniqueNameAliases(component.uniqueName).some((alias) => building.has(alias))
+      : false,
+    blueprintHeld: blueprintHeld(component),
+  }));
+}
+
+function rewardChanceFor(
+  group: RelicGroup,
+  quality: RelicQuality,
+  matchesPart: (reward: RelicReward) => boolean,
+): number {
+  const rewards = group.qualities[quality]?.rewards ?? [];
+  return rewards.filter(matchesPart).reduce((sum, reward) => sum + reward.chance, 0);
+}
+
+function planOptions(
+  relicDb: RelicDatabase,
+  ownedCounts: OwnedCounts,
+  matchesPart: (reward: RelicReward) => boolean,
+): RelicOption[] {
+  const options: RelicOption[] = [];
+  for (const [groupKey, owned] of Object.entries(ownedCounts)) {
+    const group = relicDb.groups[groupKey];
+    if (!group) continue;
+    const ownedQualities = QUALITY_MODES.filter((quality) => (owned[quality] ?? 0) > 0);
+    if (ownedQualities.length === 0) continue;
+
+    let best: { quality: RelicQuality; chance: number } | null = null;
+    for (const quality of ownedQualities) {
+      const chance = rewardChanceFor(group, quality, matchesPart);
+      if (chance > 0 && (!best || chance > best.chance)) best = { quality, chance };
+    }
+    if (!best) continue;
+
+    const radiant = group.qualities.radiant ? rewardChanceFor(group, "radiant", matchesPart) : null;
+    const gain = radiant != null ? radiant - best.chance : 0;
+    const canRefine = best.quality !== "radiant" && radiant != null && gain >= MIN_REFINE_GAIN;
+    options.push({
+      group,
+      ownedByQuality: { ...owned },
+      ownedTotal: QUALITY_MODES.reduce((sum, quality) => sum + (owned[quality] ?? 0), 0),
+      openQuality: best.quality,
+      openChance: best.chance,
+      radiantChance: radiant,
+      refine: canRefine
+        ? {
+            to: "radiant",
+            traces: REFINE_TRACE_COST.radiant - REFINE_TRACE_COST[best.quality],
+            gain,
+          }
+        : null,
+    });
+  }
+  return options.sort((a, b) => b.openChance - a.openChance || b.ownedTotal - a.ownedTotal);
+}
+
+function easeWeight(partsMissing: number): number {
+  if (partsMissing <= 1) return 1;
+  if (partsMissing === 2) return 0.7;
+  if (partsMissing === 3) return 0.45;
+  return 0.3;
+}
+
+/** Sets worth opening relics for, best first: tier and nearness to done both
+ *  count, so a one-part S set outranks a four-part A set. */
+export function buildRelicTargets(
+  items: readonly AdvisorItem[],
+  relicDb: RelicDatabase | null,
+  ownedCounts: OwnedCounts,
+): SetTarget[] {
+  if (!relicDb) return [];
+  const pools = buildOwnedRelicPools(relicDb, ownedCounts);
+  const targets: SetTarget[] = [];
+
+  for (const item of items) {
+    if (!item.isPrime || item.components.length === 0) continue;
+    if (item.status === "mastered" || item.owned || item.currentlyOwned) continue;
+
+    const missing = missingMasteryComponents(item.components);
+    if (missing.length === 0) continue;
+
+    const matchers = missing.map((entry) => componentMatcher(item, entry.component));
+    const parts: PartPlan[] = missing.map((entry, index) => ({
+      component: entry.component,
+      missing: entry.count,
+      options: planOptions(
+        relicDb,
+        ownedCounts,
+        (reward) => matchingComponentIndex(reward, matchers) === index,
+      ),
+    }));
+
+    const coveredParts = parts.filter((part) => part.options.length > 0).length;
+    if (coveredParts === 0) continue;
+
+    const partsMissing = missing.reduce((sum, entry) => sum + entry.count, 0);
+    const tier = primeTierOf(item.name);
+    const coverage = coveredParts / parts.length;
+    const completion = calculateOwnedRelicCompletion(item, pools);
+
+    targets.push({
+      item,
+      tier,
+      score: TIER_WEIGHT[tier] * easeWeight(partsMissing) * (0.4 + 0.6 * coverage),
+      partsTotal: item.components.length,
+      partsMissing,
+      uncoveredParts: parts.length - coveredParts,
+      completionChance: completion?.probability ?? null,
+      parts,
+    });
+  }
+
+  return targets.sort(
+    (a, b) =>
+      b.score - a.score ||
+      a.partsMissing - b.partsMissing ||
+      a.item.name.localeCompare(b.item.name),
+  );
+}
+
+interface SurplusReward {
+  reward: RelicReward;
+  reason: RewardNeedReason;
+}
+
+export interface SurplusRelic {
+  group: RelicGroup;
+  ownedTotal: number;
+  ownedByQuality: Record<RelicQuality, number>;
+  rewards: SurplusReward[];
+}
+
+const IGNORABLE_REWARD = /^(?:\d+x\s*)?(?:forma blueprint|riven sliver)$/i;
+
+/** Owned relics with nothing left to want in them: every reward is owned,
+ *  built, mastered, in the foundry or asked for by no remaining build. Forma is
+ *  left out of the verdict unless `formaCounts`, since nearly every era drops it. */
+export function buildSurplusRelics(
+  relicDb: RelicDatabase | null,
+  ownedCounts: OwnedCounts,
+  ctx: RewardNeedContext,
+  formaCounts = false,
+): SurplusRelic[] {
+  if (!relicDb) return [];
+  const out: SurplusRelic[] = [];
+
+  for (const [groupKey, owned] of Object.entries(ownedCounts)) {
+    const group = relicDb.groups[groupKey];
+    if (!group) continue;
+    const ownedTotal = QUALITY_MODES.reduce((sum, quality) => sum + (owned[quality] ?? 0), 0);
+    if (ownedTotal <= 0) continue;
+
+    const source =
+      QUALITY_MODES.map((quality) => group.qualities[quality]?.rewards).find(
+        (rewards) => rewards && rewards.length > 0,
+      ) ?? [];
+    if (source.length === 0) continue;
+
+    const rewards = source.map((reward) => ({ reward, reason: rewardNeedReason(reward, ctx) }));
+    const wanted = rewards.some(
+      ({ reward, reason }) =>
+        reason === "needed" && (formaCounts || !IGNORABLE_REWARD.test(reward.name.trim())),
+    );
+    if (!wanted) out.push({ group, ownedTotal, ownedByQuality: { ...owned }, rewards });
+  }
+
+  return out.sort(
+    (a, b) => b.ownedTotal - a.ownedTotal || a.group.name.localeCompare(b.group.name),
+  );
+}
