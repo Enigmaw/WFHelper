@@ -1,0 +1,1460 @@
+diff --git a/src/components/relics/RelicSurplusPanel.svelte b/src/components/relics/RelicSurplusPanel.svelte
+new file mode 100644
+index 0000000..784bede
+--- /dev/null
++++ b/src/components/relics/RelicSurplusPanel.svelte
+@@ -0,0 +1,93 @@
++<script lang="ts">
++  import { tr } from "../../lib/i18n.js";
++  import { QUALITY_MODES } from "../../lib/relic.js";
++  import type { RewardNeedReason } from "../../lib/relic/rewardNeed.js";
++  import type { SurplusRelic } from "../../lib/relic/relicAdvisor.js";
++  import type { RelicGroup } from "../../types/relics.js";
++
++  let {
++    relics,
++    formaCounts,
++    onFormaChange,
++    openRelic,
++  }: {
++    relics: SurplusRelic[];
++    formaCounts: boolean;
++    onFormaChange: (value: boolean) => void;
++    openRelic: (group: RelicGroup) => void;
++  } = $props();
++
++  let tier = $state("all");
++
++  const REASON_KEY: Record<RewardNeedReason, string> = {
++    needed: "relics.surplus.reason.needed",
++    owned: "relics.surplus.reason.owned",
++    mastered: "common.mastered",
++    building: "relics.surplus.reason.building",
++    held: "relics.surplus.reason.held",
++    covered: "relics.surplus.reason.covered",
++  };
++
++  const shown = $derived(relics.filter((entry) => tier === "all" || entry.group.tier === tier));
++  const totalCopies = $derived(shown.reduce((sum, entry) => sum + entry.ownedTotal, 0));
++  const tiers = ["Lith", "Meso", "Neo", "Axi", "Requiem"];
++</script>
++
++<div class="mb-3 flex flex-wrap items-center gap-3">
++  <label class="shared-filter-sort">
++    <span>{$tr("relics.advisor.tierEra")}</span>
++    <select class="shared-filter-select" bind:value={tier}>
++      <option value="all">{$tr("common.all")}</option>
++      {#each tiers as era (era)}
++        <option value={era}>{era}</option>
++      {/each}
++    </select>
++  </label>
++  <label class="flex items-center gap-2 text-sm text-text-secondary">
++    <input
++      type="checkbox"
++      checked={formaCounts}
++      onchange={(event) => onFormaChange(event.currentTarget.checked)}
++    />
++    {$tr("relics.surplus.formaCounts")}
++  </label>
++  <span class="ml-auto text-sm text-text-muted">
++    {$tr("relics.surplus.summary", { relics: shown.length, copies: totalCopies })}
++  </span>
++</div>
++
++{#if shown.length === 0}
++  <div class="empty-state"><p>{$tr("relics.surplus.empty")}</p></div>
++{:else}
++  <div class="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))]">
++    {#each shown as entry (entry.group.key)}
++      <article class="rounded border border-border-subtle p-3" data-relic-surplus={entry.group.key}>
++        <header class="mb-2 flex flex-wrap items-center gap-2">
++          <button type="button" class="btn-secondary btn-sm" onclick={() => openRelic(entry.group)}>
++            {entry.group.tier}
++            {entry.group.code}
++          </button>
++          <span class="text-sm text-text-secondary tabular-nums">
++            {QUALITY_MODES.filter((quality) => entry.ownedByQuality[quality] > 0)
++              .map(
++                (quality) =>
++                  `${$tr(`relics.quality.${quality}`)} ×${entry.ownedByQuality[quality]}`,
++              )
++              .join(" · ")}
++          </span>
++          {#if entry.group.vaulted}
++            <span class="ml-auto text-xs text-text-muted">{$tr("common.vaulted")}</span>
++          {/if}
++        </header>
++        <ul class="m-0 flex list-none flex-col gap-0.5 p-0 text-xs">
++          {#each entry.rewards as { reward, reason } (reward.name)}
++            <li class="flex justify-between gap-2">
++              <span class="text-text-body">{reward.displayName ?? reward.name}</span>
++              <span class="text-text-muted">{$tr(REASON_KEY[reason] as never)}</span>
++            </li>
++          {/each}
++        </ul>
++      </article>
++    {/each}
++  </div>
++{/if}
+diff --git a/src/components/relics/RelicTargetsPanel.svelte b/src/components/relics/RelicTargetsPanel.svelte
+new file mode 100644
+index 0000000..840aa6e
+--- /dev/null
++++ b/src/components/relics/RelicTargetsPanel.svelte
+@@ -0,0 +1,167 @@
++<script lang="ts">
++  import { tr } from "../../lib/i18n.js";
++  import { itemLabel } from "../../lib/itemLabel.js";
++  import {
++    primeTierRank,
++    type PartPlan,
++    type PrimeTier,
++    type SetTarget,
++  } from "../../lib/relic/relicAdvisor.js";
++  import type { RelicGroup, RelicQuality } from "../../types/relics.js";
++
++  let {
++    targets,
++    openRelic,
++  }: {
++    targets: SetTarget[];
++    openRelic: (group: RelicGroup) => void;
++  } = $props();
++
++  let minTier = $state<PrimeTier>("?");
++  let nearOnly = $state(false);
++
++  const TIER_KEY = {
++    must: "relics.advisor.tier.must",
++    S: "relics.advisor.tier.s",
++    A: "relics.advisor.tier.a",
++    B: "relics.advisor.tier.b",
++    "?": "rivens.grade.unrated",
++  } as const;
++  const TIER_CLASS: Record<PrimeTier, string> = {
++    must: "bg-accent-blue/25 text-text-primary",
++    S: "bg-success/20 text-text-primary",
++    A: "bg-info/20 text-text-primary",
++    B: "bg-surface-hover text-text-secondary",
++    "?": "bg-surface-hover text-text-muted",
++  };
++  const QUALITY_KEY: Record<
++    RelicQuality,
++    | "relics.quality.intact"
++    | "relics.quality.exceptional"
++    | "relics.quality.flawless"
++    | "relics.quality.radiant"
++  > = {
++    intact: "relics.quality.intact",
++    exceptional: "relics.quality.exceptional",
++    flawless: "relics.quality.flawless",
++    radiant: "relics.quality.radiant",
++  };
++
++  const shown = $derived(
++    targets.filter(
++      (target) =>
++        primeTierRank(target.tier) <= primeTierRank(minTier) &&
++        (!nearOnly || target.partsMissing <= 2),
++    ),
++  );
++
++  function partLabel(part: PartPlan): string {
++    return part.component.displayName ?? part.component.name;
++  }
++
++  function pct(value: number): string {
++    return value >= 10 ? value.toFixed(0) : value.toFixed(1);
++  }
++</script>
++
++<div class="mb-3 flex flex-wrap items-center gap-3">
++  <label class="shared-filter-sort">
++    <span>{$tr("relics.advisor.minTier")}</span>
++    <select class="shared-filter-select" bind:value={minTier}>
++      <option value="must">{$tr(TIER_KEY.must)}</option>
++      <option value="S">{$tr("relics.advisor.atLeast", { tier: "S" })}</option>
++      <option value="A">{$tr("relics.advisor.atLeast", { tier: "A" })}</option>
++      <option value="B">{$tr("relics.advisor.atLeast", { tier: "B" })}</option>
++      <option value="?">{$tr("common.all")}</option>
++    </select>
++  </label>
++  <label class="flex items-center gap-2 text-sm text-text-secondary">
++    <input type="checkbox" bind:checked={nearOnly} />
++    {$tr("relics.advisor.nearOnly")}
++  </label>
++  <span class="ml-auto text-sm text-text-muted">
++    {$tr("relics.advisor.count", { count: shown.length })}
++  </span>
++</div>
++
++{#if shown.length === 0}
++  <div class="empty-state"><p>{$tr("relics.advisor.empty")}</p></div>
++{:else}
++  <div class="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))]">
++    {#each shown as target (target.item.name)}
++      <article class="rounded border border-border-subtle p-3" data-relic-target={target.item.name}>
++        <header class="mb-2 flex flex-wrap items-center gap-2">
++          <h3 class="m-0 text-base font-semibold text-text-primary">
++            {itemLabel(target.item)}
++          </h3>
++          <span class="rounded px-1.5 py-0.5 text-xs font-semibold {TIER_CLASS[target.tier]}">
++            {$tr(TIER_KEY[target.tier])}
++          </span>
++          {#if target.item.vaulted}
++            <span class="text-xs text-text-muted">{$tr("common.vaulted")}</span>
++          {/if}
++          <span class="ml-auto text-xs text-text-secondary tabular-nums">
++            {$tr("relics.advisor.partsMissing", {
++              missing: target.partsMissing,
++              total: target.partsTotal,
++            })}
++          </span>
++        </header>
++
++        {#if target.completionChance != null}
++          <p class="mb-2 text-xs text-text-secondary">
++            {$tr("relics.advisor.completionChance", {
++              pct: pct(target.completionChance * 100),
++            })}
++          </p>
++        {/if}
++
++        <ul class="m-0 flex list-none flex-col gap-2 p-0">
++          {#each target.parts as part (part.component.uniqueName ?? part.component.name)}
++            <li class="text-sm">
++              <div class="font-medium text-text-body">
++                {partLabel(part)}{part.missing > 1 ? ` ×${part.missing}` : ""}
++              </div>
++              {#if part.options.length === 0}
++                <div class="text-xs text-text-muted">{$tr("relics.advisor.noRelic")}</div>
++              {:else}
++                <ul class="m-0 mt-1 flex list-none flex-col gap-1 p-0">
++                  {#each part.options.slice(0, 3) as option (option.group.key)}
++                    <li class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
++                      <button
++                        type="button"
++                        class="btn-secondary btn-sm"
++                        onclick={() => openRelic(option.group)}
++                      >
++                        {option.group.tier}
++                        {option.group.code}
++                      </button>
++                      <span class="text-text-secondary tabular-nums">
++                        {$tr("relics.advisor.openNow", {
++                          quality: $tr(QUALITY_KEY[option.openQuality]),
++                          pct: pct(option.openChance),
++                          count: option.ownedTotal,
++                        })}
++                      </span>
++                      {#if option.refine}
++                        <span class="text-success">
++                          {$tr("relics.advisor.refine", {
++                            pct: pct(option.radiantChance ?? 0),
++                            traces: option.refine.traces,
++                          })}
++                        </span>
++                      {/if}
++                      {#if option.group.vaulted}
++                        <span class="text-text-muted">{$tr("common.vaulted")}</span>
++                      {/if}
++                    </li>
++                  {/each}
++                </ul>
++              {/if}
++            </li>
++          {/each}
++        </ul>
++      </article>
++    {/each}
++  </div>
++{/if}
+diff --git a/src/data/primeTiers.json b/src/data/primeTiers.json
+new file mode 100644
+index 0000000..ba78214
+--- /dev/null
++++ b/src/data/primeTiers.json
+@@ -0,0 +1,68 @@
++{
++  "_comment": "Starter tier list for the relic advisor. Keys are English item names. Edit freely: an unlisted item counts as unrated. mustHave outranks S.",
++  "mustHave": [
++    "Saryn Prime",
++    "Revenant Prime",
++    "Mesa Prime",
++    "Volt Prime",
++    "Equinox Prime",
++    "Octavia Prime",
++    "Nekros Prime"
++  ],
++  "tiers": {
++    "Saryn Prime": "S",
++    "Revenant Prime": "S",
++    "Mesa Prime": "S",
++    "Volt Prime": "S",
++    "Equinox Prime": "S",
++    "Octavia Prime": "S",
++    "Nekros Prime": "S",
++    "Harrow Prime": "S",
++    "Gauss Prime": "S",
++    "Rhino Prime": "A",
++    "Nidus Prime": "A",
++    "Protea Prime": "A",
++    "Baruuk Prime": "A",
++    "Inaros Prime": "A",
++    "Khora Prime": "A",
++    "Gara Prime": "A",
++    "Banshee Prime": "A",
++    "Trinity Prime": "A",
++    "Nova Prime": "A",
++    "Limbo Prime": "A",
++    "Titania Prime": "A",
++    "Chroma Prime": "A",
++    "Wukong Prime": "A",
++    "Mirage Prime": "A",
++    "Xaku Prime": "A",
++    "Yareli Prime": "A",
++    "Grendel Prime": "A",
++    "Styanax Prime": "A",
++    "Caliban Prime": "A",
++    "Lavos Prime": "A",
++    "Zephyr Prime": "B",
++    "Ivara Prime": "B",
++    "Nezha Prime": "B",
++    "Hydroid Prime": "B",
++    "Atlas Prime": "B",
++    "Oberon Prime": "B",
++    "Excalibur Prime": "B",
++    "Lex Prime": "S",
++    "Acceltra Prime": "S",
++    "Kronen Prime": "S",
++    "Gram Prime": "S",
++    "Soma Prime": "A",
++    "Tigris Prime": "A",
++    "Boltor Prime": "A",
++    "Latron Prime": "A",
++    "Burston Prime": "A",
++    "Nikana Prime": "A",
++    "Redeemer Prime": "A",
++    "Reaper Prime": "A",
++    "Zakti Prime": "A",
++    "Tiberon Prime": "A",
++    "Akjagara Prime": "A",
++    "Braton Prime": "B",
++    "Paris Prime": "B"
++  }
++}
+diff --git a/src/i18n/de.json b/src/i18n/de.json
+index 95e90a8..05fa362 100644
+--- a/src/i18n/de.json
++++ b/src/i18n/de.json
+@@ -2727,5 +2727,30 @@
+   "missions.comparedWith": "Verglichen mit deinem Inventar von {time}",
+   "missions.column.plat": "Platin",
+   "missions.platValueHint": "Die warframe.market-Preise aller erhaltenen Gegenstände, zusammengerechnet",
+-  "missions.ducatValueHint": "Die Dukatenwerte aller erhaltenen Gegenstände, zusammengerechnet"
++  "missions.ducatValueHint": "Die Dukatenwerte aller erhaltenen Gegenstände, zusammengerechnet",
++  "relics.mode.targets": "Sets zu vervollständigen",
++  "relics.mode.surplus": "Überzählige Relikte",
++  "relics.advisor.tier.must": "Pflicht",
++  "relics.advisor.tier.s": "S-Rang",
++  "relics.advisor.tier.a": "A-Rang",
++  "relics.advisor.tier.b": "B-Rang",
++  "relics.advisor.minTier": "Rang",
++  "relics.advisor.atLeast": "{tier} und höher",
++  "relics.advisor.tierEra": "Ära",
++  "relics.advisor.nearOnly": "Fast fertig (höchstens 2 Teile)",
++  "relics.advisor.count": "{count} Sets",
++  "relics.advisor.empty": "Mit deinen Relikten lässt sich kein Prime-Set voranbringen",
++  "relics.advisor.partsMissing": "{missing}/{total} Teile fehlen",
++  "relics.advisor.completionChance": "{pct} % Chance, es zu vollenden, wenn du jedes Relikt einmal öffnest",
++  "relics.advisor.noRelic": "Keines deiner Relikte enthält dieses Teil",
++  "relics.advisor.openNow": "{quality} öffnen: {pct} % ({count} vorhanden)",
++  "relics.advisor.refine": "Auf Radiant verfeinern: {pct} % für {traces} Leere-Spuren",
++  "relics.surplus.formaCounts": "Forma und Riven-Splitter als nützlich zählen",
++  "relics.surplus.summary": "{relics} Relikte, {copies} Exemplare",
++  "relics.surplus.empty": "Jedes Relikt enthält noch etwas, das du brauchst",
++  "relics.surplus.reason.needed": "Benötigt",
++  "relics.surplus.reason.owned": "Bereits im Besitz",
++  "relics.surplus.reason.building": "In der Schmiede",
++  "relics.surplus.reason.held": "Teil oder Bauplan vorhanden",
++  "relics.surplus.reason.covered": "Kein Bau braucht es"
+ }
+diff --git a/src/i18n/en.json b/src/i18n/en.json
+index f443ac2..46a3c0e 100644
+--- a/src/i18n/en.json
++++ b/src/i18n/en.json
+@@ -2747,5 +2747,30 @@
+   "missions.comparedWith": "Compared with your inventory from {time}",
+   "missions.column.plat": "Plat",
+   "missions.platValueHint": "The warframe.market prices of everything received, added up",
+-  "missions.ducatValueHint": "The ducat values of everything received, added up"
++  "missions.ducatValueHint": "The ducat values of everything received, added up",
++  "relics.mode.targets": "Sets to complete",
++  "relics.mode.surplus": "Spare relics",
++  "relics.advisor.tier.must": "Must-have",
++  "relics.advisor.tier.s": "S tier",
++  "relics.advisor.tier.a": "A tier",
++  "relics.advisor.tier.b": "B tier",
++  "relics.advisor.minTier": "Tier",
++  "relics.advisor.atLeast": "{tier} and above",
++  "relics.advisor.tierEra": "Era",
++  "relics.advisor.nearOnly": "Nearly done (2 parts or fewer)",
++  "relics.advisor.count": "{count} sets",
++  "relics.advisor.empty": "No Prime set can be advanced with the relics you own",
++  "relics.advisor.partsMissing": "{missing}/{total} parts missing",
++  "relics.advisor.completionChance": "{pct}% chance to finish it by opening each relic you own once",
++  "relics.advisor.noRelic": "None of your relics drops this part",
++  "relics.advisor.openNow": "Open {quality}: {pct}% ({count} owned)",
++  "relics.advisor.refine": "Refine to Radiant: {pct}% for {traces} Void Traces",
++  "relics.surplus.formaCounts": "Count Forma and Riven Slivers as useful",
++  "relics.surplus.summary": "{relics} relics, {copies} copies",
++  "relics.surplus.empty": "Every relic you own still holds something you need",
++  "relics.surplus.reason.needed": "Needed",
++  "relics.surplus.reason.owned": "Already owned",
++  "relics.surplus.reason.building": "In the foundry",
++  "relics.surplus.reason.held": "Part or blueprint held",
++  "relics.surplus.reason.covered": "No build asks for it"
+ }
+diff --git a/src/i18n/zh.json b/src/i18n/zh.json
+index 998d82b..c7aac07 100644
+--- a/src/i18n/zh.json
++++ b/src/i18n/zh.json
+@@ -2727,5 +2727,30 @@
+   "missions.comparedWith": "对比的是 {time} 的库存",
+   "missions.column.plat": "白金",
+   "missions.platValueHint": "所有获得物品的 warframe.market 价格总和",
+-  "missions.ducatValueHint": "所有获得物品的杜卡德金币价值总和"
++  "missions.ducatValueHint": "所有获得物品的杜卡德金币价值总和",
++  "relics.mode.targets": "待集齐的套装",
++  "relics.mode.surplus": "多余的遗物",
++  "relics.advisor.tier.must": "必备",
++  "relics.advisor.tier.s": "S 级",
++  "relics.advisor.tier.a": "A 级",
++  "relics.advisor.tier.b": "B 级",
++  "relics.advisor.minTier": "评级",
++  "relics.advisor.atLeast": "{tier} 及以上",
++  "relics.advisor.tierEra": "纪元",
++  "relics.advisor.nearOnly": "接近完成（最多缺 2 件）",
++  "relics.advisor.count": "{count} 套",
++  "relics.advisor.empty": "你现有的遗物无法推进任何 Prime 套装",
++  "relics.advisor.partsMissing": "缺少 {missing}/{total} 件",
++  "relics.advisor.completionChance": "每个遗物各开一次，有 {pct}% 的几率集齐",
++  "relics.advisor.noRelic": "你的遗物都不掉落此部件",
++  "relics.advisor.openNow": "开启{quality}：{pct}%（拥有 {count} 个）",
++  "relics.advisor.refine": "精炼至光辉：{pct}%，需 {traces} 虚空痕迹",
++  "relics.surplus.formaCounts": "将 Forma 和裂罅碎片视为有用",
++  "relics.surplus.summary": "{relics} 种遗物，共 {copies} 个",
++  "relics.surplus.empty": "你拥有的每个遗物里都还有你需要的东西",
++  "relics.surplus.reason.needed": "需要",
++  "relics.surplus.reason.owned": "已拥有",
++  "relics.surplus.reason.building": "铸造中",
++  "relics.surplus.reason.held": "已有部件或蓝图",
++  "relics.surplus.reason.covered": "没有制作需要它"
+ }
+diff --git a/src/lib/masteryRoadmap.ts b/src/lib/masteryRoadmap.ts
+index 91b164c..18f9d1a 100644
+--- a/src/lib/masteryRoadmap.ts
++++ b/src/lib/masteryRoadmap.ts
+@@ -93,7 +93,7 @@ export function componentPartState(component: ComponentInfo): PartState {
+   return component.blueprintHeld === true ? "blueprint" : "owned";
+ }
+ 
+-function missingMasteryComponents(components: ComponentInfo[]): MissingMasteryComponent[] {
++export function missingMasteryComponents(components: ComponentInfo[]): MissingMasteryComponent[] {
+   return components
+     .map((component) => {
+       const foundry = component.building ? 1 : 0;
+@@ -229,7 +229,7 @@ function normalizePartName(value: string): string {
+     .trim();
+ }
+ 
+-function componentMatcher(
++export function componentMatcher(
+   item: MasteryRoadmapSourceItem,
+   component: ComponentInfo,
+ ): RelicComponentMatcher {
+@@ -246,7 +246,10 @@ function componentMatcher(
+   return { uniqueNames, names: new Set([fullName]) };
+ }
+ 
+-function matchingComponentIndex(reward: RelicReward, matchers: RelicComponentMatcher[]): number {
++export function matchingComponentIndex(
++  reward: RelicReward,
++  matchers: RelicComponentMatcher[],
++): number {
+   const uniqueName = reward.uniqueName?.toLowerCase() || "";
+   if (uniqueName) {
+     const byUniqueName = matchers.findIndex((matcher) => matcher.uniqueNames.has(uniqueName));
+@@ -257,7 +260,7 @@ function matchingComponentIndex(reward: RelicReward, matchers: RelicComponentMat
+   return matchers.findIndex((matcher) => matcher.names.has(rewardName));
+ }
+ 
+-function buildOwnedRelicPools(
++export function buildOwnedRelicPools(
+   relicDb: RelicDatabase | null,
+   ownedCounts: OwnedCounts,
+ ): OwnedRelicPool[] {
+@@ -275,7 +278,7 @@ function buildOwnedRelicPools(
+   return pools;
+ }
+ 
+-function calculateOwnedRelicCompletion(
++export function calculateOwnedRelicCompletion(
+   item: MasteryRoadmapSourceItem,
+   pools: OwnedRelicPool[],
+ ): { probability: number; relicCount: number } | null {
+diff --git a/src/lib/relic/relicAdvisor.ts b/src/lib/relic/relicAdvisor.ts
+new file mode 100644
+index 0000000..5ee9749
+--- /dev/null
++++ b/src/lib/relic/relicAdvisor.ts
+@@ -0,0 +1,266 @@
++import { componentUniqueNameAliases } from "../../../config/shared/componentNames.js";
++import primeTiers from "../../data/primeTiers.json";
++import {
++  calculateOwnedRelicCompletion,
++  buildOwnedRelicPools,
++  componentMatcher,
++  matchingComponentIndex,
++  missingMasteryComponents,
++  type MasteryRoadmapSourceItem,
++} from "../masteryRoadmap.js";
++import { rewardNeedReason, type RewardNeedContext, type RewardNeedReason } from "./rewardNeed.js";
++import { QUALITY_MODES } from "./relicConstants.js";
++import type { ComponentInfo } from "../../types/inventory.js";
++import type {
++  OwnedCounts,
++  RelicDatabase,
++  RelicGroup,
++  RelicQuality,
++  RelicReward,
++} from "../../types/relics.js";
++
++export type PrimeTier = "must" | "S" | "A" | "B" | "?";
++
++/** Void Traces a refinement costs in total, from an intact relic. */
++const REFINE_TRACE_COST: Record<RelicQuality, number> = {
++  intact: 0,
++  exceptional: 25,
++  flawless: 50,
++  radiant: 100,
++};
++
++const TIER_WEIGHT: Record<PrimeTier, number> = { must: 6, S: 4, A: 2.5, B: 1.4, "?": 1 };
++const TIER_ORDER: PrimeTier[] = ["must", "S", "A", "B", "?"];
++
++/** A radiant refine must at least add this many points of drop chance, or the
++ *  traces buy nothing (a radiant common is worse than an intact one). */
++const MIN_REFINE_GAIN = 3;
++
++const tierTable = primeTiers.tiers as Record<string, string>;
++const mustHave = new Set(primeTiers.mustHave);
++
++export function primeTierOf(itemName: string): PrimeTier {
++  if (mustHave.has(itemName)) return "must";
++  const raw = tierTable[itemName];
++  return raw === "S" || raw === "A" || raw === "B" ? raw : "?";
++}
++
++export function primeTierRank(tier: PrimeTier): number {
++  return TIER_ORDER.indexOf(tier);
++}
++
++export interface AdvisorItem extends MasteryRoadmapSourceItem {
++  isPrime: boolean;
++}
++
++interface RelicOption {
++  group: RelicGroup;
++  ownedByQuality: Record<RelicQuality, number>;
++  ownedTotal: number;
++  /** The quality the player should open now, the best chance among owned ones. */
++  openQuality: RelicQuality;
++  openChance: number;
++  /** Radiant chance for the same part; null when the relic has no radiant data. */
++  radiantChance: number | null;
++  /** Set when refining a copy to radiant pays off. */
++  refine: { to: RelicQuality; traces: number; gain: number } | null;
++}
++
++export interface PartPlan {
++  component: ComponentInfo;
++  /** Copies still to find. */
++  missing: number;
++  options: RelicOption[];
++}
++
++export interface SetTarget {
++  item: AdvisorItem;
++  tier: PrimeTier;
++  score: number;
++  partsTotal: number;
++  partsMissing: number;
++  /** Missing parts with no owned relic to open for them. */
++  uncoveredParts: number;
++  /** Chance the owned relics finish the set, one open each. */
++  completionChance: number | null;
++  parts: PartPlan[];
++}
++
++export function hydrateAdvisorComponents(
++  components: readonly ComponentInfo[],
++  building: ReadonlySet<string>,
++  blueprintHeld: (component: ComponentInfo) => boolean,
++): ComponentInfo[] {
++  return components.map((component) => ({
++    ...component,
++    building: component.uniqueName
++      ? componentUniqueNameAliases(component.uniqueName).some((alias) => building.has(alias))
++      : false,
++    blueprintHeld: blueprintHeld(component),
++  }));
++}
++
++function rewardChanceFor(
++  group: RelicGroup,
++  quality: RelicQuality,
++  matchesPart: (reward: RelicReward) => boolean,
++): number {
++  const rewards = group.qualities[quality]?.rewards ?? [];
++  return rewards.filter(matchesPart).reduce((sum, reward) => sum + reward.chance, 0);
++}
++
++function planOptions(
++  relicDb: RelicDatabase,
++  ownedCounts: OwnedCounts,
++  matchesPart: (reward: RelicReward) => boolean,
++): RelicOption[] {
++  const options: RelicOption[] = [];
++  for (const [groupKey, owned] of Object.entries(ownedCounts)) {
++    const group = relicDb.groups[groupKey];
++    if (!group) continue;
++    const ownedQualities = QUALITY_MODES.filter((quality) => (owned[quality] ?? 0) > 0);
++    if (ownedQualities.length === 0) continue;
++
++    let best: { quality: RelicQuality; chance: number } | null = null;
++    for (const quality of ownedQualities) {
++      const chance = rewardChanceFor(group, quality, matchesPart);
++      if (chance > 0 && (!best || chance > best.chance)) best = { quality, chance };
++    }
++    if (!best) continue;
++
++    const radiant = group.qualities.radiant ? rewardChanceFor(group, "radiant", matchesPart) : null;
++    const gain = radiant != null ? radiant - best.chance : 0;
++    const canRefine = best.quality !== "radiant" && radiant != null && gain >= MIN_REFINE_GAIN;
++    options.push({
++      group,
++      ownedByQuality: { ...owned },
++      ownedTotal: QUALITY_MODES.reduce((sum, quality) => sum + (owned[quality] ?? 0), 0),
++      openQuality: best.quality,
++      openChance: best.chance,
++      radiantChance: radiant,
++      refine: canRefine
++        ? {
++            to: "radiant",
++            traces: REFINE_TRACE_COST.radiant - REFINE_TRACE_COST[best.quality],
++            gain,
++          }
++        : null,
++    });
++  }
++  return options.sort((a, b) => b.openChance - a.openChance || b.ownedTotal - a.ownedTotal);
++}
++
++function easeWeight(partsMissing: number): number {
++  if (partsMissing <= 1) return 1;
++  if (partsMissing === 2) return 0.7;
++  if (partsMissing === 3) return 0.45;
++  return 0.3;
++}
++
++/** Sets worth opening relics for, best first: tier and nearness to done both
++ *  count, so a one-part S set outranks a four-part A set. */
++export function buildRelicTargets(
++  items: readonly AdvisorItem[],
++  relicDb: RelicDatabase | null,
++  ownedCounts: OwnedCounts,
++): SetTarget[] {
++  if (!relicDb) return [];
++  const pools = buildOwnedRelicPools(relicDb, ownedCounts);
++  const targets: SetTarget[] = [];
++
++  for (const item of items) {
++    if (!item.isPrime || item.components.length === 0) continue;
++    if (item.status === "mastered" || item.owned || item.currentlyOwned) continue;
++
++    const missing = missingMasteryComponents(item.components);
++    if (missing.length === 0) continue;
++
++    const matchers = missing.map((entry) => componentMatcher(item, entry.component));
++    const parts: PartPlan[] = missing.map((entry, index) => ({
++      component: entry.component,
++      missing: entry.count,
++      options: planOptions(
++        relicDb,
++        ownedCounts,
++        (reward) => matchingComponentIndex(reward, matchers) === index,
++      ),
++    }));
++
++    const coveredParts = parts.filter((part) => part.options.length > 0).length;
++    if (coveredParts === 0) continue;
++
++    const partsMissing = missing.reduce((sum, entry) => sum + entry.count, 0);
++    const tier = primeTierOf(item.name);
++    const coverage = coveredParts / parts.length;
++    const completion = calculateOwnedRelicCompletion(item, pools);
++
++    targets.push({
++      item,
++      tier,
++      score: TIER_WEIGHT[tier] * easeWeight(partsMissing) * (0.4 + 0.6 * coverage),
++      partsTotal: item.components.length,
++      partsMissing,
++      uncoveredParts: parts.length - coveredParts,
++      completionChance: completion?.probability ?? null,
++      parts,
++    });
++  }
++
++  return targets.sort(
++    (a, b) =>
++      b.score - a.score ||
++      a.partsMissing - b.partsMissing ||
++      a.item.name.localeCompare(b.item.name),
++  );
++}
++
++interface SurplusReward {
++  reward: RelicReward;
++  reason: RewardNeedReason;
++}
++
++export interface SurplusRelic {
++  group: RelicGroup;
++  ownedTotal: number;
++  ownedByQuality: Record<RelicQuality, number>;
++  rewards: SurplusReward[];
++}
++
++const IGNORABLE_REWARD = /^(?:\d+x\s*)?(?:forma blueprint|riven sliver)$/i;
++
++/** Owned relics with nothing left to want in them: every reward is owned,
++ *  built, mastered, in the foundry or asked for by no remaining build. Forma is
++ *  left out of the verdict unless `formaCounts`, since nearly every era drops it. */
++export function buildSurplusRelics(
++  relicDb: RelicDatabase | null,
++  ownedCounts: OwnedCounts,
++  ctx: RewardNeedContext,
++  formaCounts = false,
++): SurplusRelic[] {
++  if (!relicDb) return [];
++  const out: SurplusRelic[] = [];
++
++  for (const [groupKey, owned] of Object.entries(ownedCounts)) {
++    const group = relicDb.groups[groupKey];
++    if (!group) continue;
++    const ownedTotal = QUALITY_MODES.reduce((sum, quality) => sum + (owned[quality] ?? 0), 0);
++    if (ownedTotal <= 0) continue;
++
++    const source =
++      QUALITY_MODES.map((quality) => group.qualities[quality]?.rewards).find(
++        (rewards) => rewards && rewards.length > 0,
++      ) ?? [];
++    if (source.length === 0) continue;
++
++    const rewards = source.map((reward) => ({ reward, reason: rewardNeedReason(reward, ctx) }));
++    const wanted = rewards.some(
++      ({ reward, reason }) =>
++        reason === "needed" && (formaCounts || !IGNORABLE_REWARD.test(reward.name.trim())),
++    );
++    if (!wanted) out.push({ group, ownedTotal, ownedByQuality: { ...owned }, rewards });
++  }
++
++  return out.sort(
++    (a, b) => b.ownedTotal - a.ownedTotal || a.group.name.localeCompare(b.group.name),
++  );
++}
+diff --git a/src/lib/relic/rewardNeed.ts b/src/lib/relic/rewardNeed.ts
+index de49146..aaefa0c 100644
+--- a/src/lib/relic/rewardNeed.ts
++++ b/src/lib/relic/rewardNeed.ts
+@@ -44,3 +44,21 @@ export function isRewardNeeded(reward: RelicReward, ctx: RewardNeedContext): boo
+ 
+   return !heldOrMastered(uniqueName, ctx);
+ }
++
++export type RewardNeedReason = "needed" | "owned" | "mastered" | "building" | "held" | "covered";
++
++/** Why a reward is, or is not, worth a relic. "owned" is the item itself, "held"
++ *  a part or blueprint already in the inventory, "covered" a part no remaining
++ *  build asks for. */
++export function rewardNeedReason(reward: RelicReward, ctx: RewardNeedContext): RewardNeedReason {
++  if (ctx.ownedByName(reward)) return "owned";
++  if (isRewardNeeded(reward, ctx)) return "needed";
++
++  const uniqueName = ctx.uniqueNameOf(reward);
++  if (!uniqueName) return "covered";
++  const aliases = componentUniqueNameAliases(uniqueName);
++  if (aliases.some((alias) => ctx.mastery.get(alias) === "mastered")) return "mastered";
++  if (aliases.some((alias) => ctx.building.has(alias))) return "building";
++  if (ownedComponentCount(uniqueName, ctx.safety.ownedCounts) > 0) return "held";
++  return "covered";
++}
+diff --git a/src/views/RelicsView.svelte b/src/views/RelicsView.svelte
+index 6c45ec7..a81f263 100644
+--- a/src/views/RelicsView.svelte
++++ b/src/views/RelicsView.svelte
+@@ -31,7 +31,14 @@
+     relicViewState,
+     setRelicFilter,
+   } from "../stores/relics.js";
+-  import { foundryData, inventoryData, itemDb, parsedItems, wfmItems } from "../stores/data.js";
++  import {
++    componentOwnership,
++    foundryData,
++    inventoryData,
++    itemDb,
++    parsedItems,
++    wfmItems,
++  } from "../stores/data.js";
+   import { masteryData } from "../stores/mastery.js";
+   import { activeRelic } from "../stores/modals.js";
+   import { priceCacheRevision } from "../stores/pricing.js";
+@@ -53,6 +60,15 @@
+   import EditLayoutBar from "../components/layout/EditLayoutBar.svelte";
+   import LayoutGrid from "../components/layout/LayoutGrid.svelte";
+   import RelicCompactCard from "../components/relics/RelicCompactCard.svelte";
++  import RelicSurplusPanel from "../components/relics/RelicSurplusPanel.svelte";
++  import RelicTargetsPanel from "../components/relics/RelicTargetsPanel.svelte";
++  import { buildPartState } from "../lib/craftingTree.js";
++  import {
++    buildRelicTargets,
++    buildSurplusRelics,
++    hydrateAdvisorComponents,
++    type AdvisorItem,
++  } from "../lib/relic/relicAdvisor.js";
+   import SearchBox from "../components/SearchBox.svelte";
+   import SortControl from "../components/SortControl.svelte";
+   import { defaultSortDirection } from "../lib/filters.js";
+@@ -389,6 +405,61 @@
+       isOwnedRewardIn(reward, rewardGameRefBySlug, ownedRewardInternalNames, ownedRewardNames),
+   } satisfies RewardNeedContext;
+ 
++  type RelicMode = "browse" | "targets" | "surplus";
++  let relicMode: RelicMode = "browse";
++  let surplusFormaCounts = false;
++  const MODE_OPTION_KEYS: Array<[RelicMode, MessageKey]> = [
++    ["browse", "relics.ownership.all"],
++    ["targets", "relics.mode.targets"],
++    ["surplus", "relics.mode.surplus"],
++  ];
++  $: MODE_TABS = MODE_OPTION_KEYS.map(([key, i18nKey]) => ({ key, label: $tr(i18nKey) }));
++
++  function advisorItemsOf(
++    items: ParsedItem[],
++    building: ReadonlySet<string>,
++    ownership: ReadonlyMap<string, number>,
++    db: typeof $itemDb,
++  ): AdvisorItem[] {
++    return items
++      .filter((item) => item.isPrime && (item.components?.length ?? 0) > 0)
++      .map((item) => ({
++        ...item,
++        masteryXpRemaining: item.masteryXpRemaining ?? 0,
++        platinum: null,
++        estimatedCost: null,
++        owned: item.currentlyOwned === true,
++        foundryState: undefined,
++        components: hydrateAdvisorComponents(item.components, building, (component) =>
++          component.uniqueName
++            ? buildPartState(
++                { uniqueName: component.uniqueName, count: component.itemCount || 1 },
++                ownership,
++                db,
++                item.uniqueName,
++              ) === "blueprint"
++            : false,
++        ),
++      }));
++  }
++
++  // Both advisor lists are only computed while their tab is open.
++  $: advisorItems =
++    relicMode === "targets" && $masteryData
++      ? advisorItemsOf(
++          $masteryData.items,
++          foundryBuildProducts($foundryData),
++          $componentOwnership,
++          $itemDb,
++        )
++      : [];
++  $: relicTargets =
++    relicMode === "targets" ? buildRelicTargets(advisorItems, $relicDb, $relicOwnedCounts) : [];
++  $: surplusRelics =
++    relicMode === "surplus"
++      ? buildSurplusRelics($relicDb, $relicOwnedCounts, needContext, surplusFormaCounts)
++      : [];
++
+   // $relicEvRevision / $priceCacheRevision are listed as args (and ignored by the function) only so Svelte re-runs this.
+   $: groups = computeFilteredRelicGroups(
+     $relicDb,
+@@ -654,167 +725,186 @@
+     </div>
+   </div>
+ 
+-  <LayoutGrid
+-    view="relics"
+-    gapClass="gap-y-4"
+-    columnGapClass="gap-4"
+-    sticky={["relics.filters"]}
+-    let:sectionId
+-  >
+-    {#if sectionId === "relics.filters"}
+-      <div data-tour="relic-filters">
+-        <div class="flex flex-wrap items-end border-b border-border-subtle" data-relic-filter-row>
+-          <div class="shrink-0" data-relic-tier-tabs>
+-            <HeaderTabs
+-              options={TIER_TABS}
+-              activeKey={$relicViewState.tierFilter}
+-              onSelect={(tierFilter) => setRelicFilter({ tierFilter })}
+-            />
++  <div class="mb-3 border-b border-border-subtle" data-relic-mode-tabs>
++    <HeaderTabs
++      options={MODE_TABS}
++      activeKey={relicMode}
++      onSelect={(key) => (relicMode = key as RelicMode)}
++    />
++  </div>
++
++  {#if relicMode === "targets"}
++    <RelicTargetsPanel targets={relicTargets} {openRelic} />
++  {:else if relicMode === "surplus"}
++    <RelicSurplusPanel
++      relics={surplusRelics}
++      formaCounts={surplusFormaCounts}
++      onFormaChange={(value) => (surplusFormaCounts = value)}
++      {openRelic}
++    />
++  {:else}
++    <LayoutGrid
++      view="relics"
++      gapClass="gap-y-4"
++      columnGapClass="gap-4"
++      sticky={["relics.filters"]}
++      let:sectionId
++    >
++      {#if sectionId === "relics.filters"}
++        <div data-tour="relic-filters">
++          <div class="flex flex-wrap items-end border-b border-border-subtle" data-relic-filter-row>
++            <div class="shrink-0" data-relic-tier-tabs>
++              <HeaderTabs
++                options={TIER_TABS}
++                activeKey={$relicViewState.tierFilter}
++                onSelect={(tierFilter) => setRelicFilter({ tierFilter })}
++              />
++            </div>
++            <div
++              class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 pb-2 [&_.shared-filter-select]:min-w-0 [&_.shared-filter-select]:pr-3"
++              data-relic-filter-controls
++            >
++              <SearchBox
++                value={$relicViewState.search}
++                onValueChange={(search) => setRelicFilter({ search })}
++                placeholder={$tr("relics.searchPlaceholder")}
++                class="w-40 min-w-40 shrink-0"
++              />
++
++              <!-- A select clips its value without an ellipsis. -->
++              <label class="shared-filter-sort" title={$tr("relics.ownershipTitle")}>
++                <span>{$tr("common.relics")}</span>
++                <select
++                  class="shared-filter-select"
++                  value={$relicViewState.ownershipMode}
++                  on:change={setRelicOwnershipMode}
++                >
++                  {#each OWNERSHIP_OPTIONS as [key, label]}
++                    <option value={key}>{label}</option>
++                  {/each}
++                </select>
++              </label>
++
++              <label class="shared-filter-sort" title={$tr("relics.neededRewardTitle")}>
++                <span>{$tr("relics.neededRewardLabel")}</span>
++                <select
++                  class="shared-filter-select"
++                  data-relic-needed-reward
++                  value={$relicViewState.containsNeededReward ? "needed" : "any"}
++                  on:change={setRelicNeededReward}
++                >
++                  {#each NEEDED_REWARD_OPTIONS as [key, label]}
++                    <option value={key}>{label}</option>
++                  {/each}
++                </select>
++              </label>
++
++              <label class="shared-filter-sort" title={$tr("relics.qualityTitle")}>
++                <span>{$tr("relics.qualityLabel")}</span>
++                <select
++                  class="shared-filter-select"
++                  data-relic-quality
++                  value={$relicViewState.qualityMode}
++                  on:change={setRelicQualityMode}
++                >
++                  {#each QUALITY_OPTIONS as [key, label]}
++                    <option value={key}>{label}</option>
++                  {/each}
++                </select>
++              </label>
++
++              <label class="shared-filter-sort" title={$tr("relics.minOwnedTitle")}>
++                <span>{$tr("relics.minOwnedLabel")}</span>
++                <select
++                  class="shared-filter-select"
++                  data-relic-owned-above
++                  value={$relicViewState.ownedAbove}
++                  on:change={setRelicOwnedAbove}
++                >
++                  {#each OWNED_ABOVE_OPTIONS as [value, label]}
++                    <option {value}>{label}</option>
++                  {/each}
++                </select>
++              </label>
++
++              <label class="shared-filter-sort" title={$tr("relics.vaultedTitle")}>
++                <span>{$tr("relics.vaultedLabel")}</span>
++                <select
++                  class="shared-filter-select"
++                  value={$relicViewState.vaultedMode}
++                  on:change={setRelicVaultedMode}
++                >
++                  {#each VAULTED_OPTIONS as [key, label]}
++                    <option value={key}>{label}</option>
++                  {/each}
++                </select>
++              </label>
++
++              <label class="shared-filter-sort" title={$tr("relics.squadTitle")}>
++                <span>{$tr("relics.squadLabel")}</span>
++                <select
++                  class="shared-filter-select"
++                  value={$relicViewState.squadSize}
++                  on:change={setRelicSquadSize}
++                >
++                  {#each SQUAD_OPTIONS as [size, label]}
++                    <option value={size}>{label}</option>
++                  {/each}
++                </select>
++              </label>
++
++              <div class="shrink-0">
++                <SortControl
++                  value={$relicViewState.sortMode}
++                  options={SORT_OPTIONS}
++                  direction={$relicViewState.sortDirection}
++                  onSelect={setRelicSortMode}
++                  onToggleDirection={toggleRelicSortDirection}
++                />
++              </div>
++            </div>
+           </div>
++        </div>
++      {:else if sectionId === "relics.grid"}
++        {#if loading}
++          <div class="empty-state"><p>{$tr("relics.loading")}</p></div>
++        {:else if errorKey}
++          <div class="empty-state"><p>{$tr(errorKey)}</p></div>
++        {:else if groups.length === 0}
++          <div class="empty-state"><p>{$tr("relics.empty")}</p></div>
++        {:else}
+           <div
+-            class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 pb-2 [&_.shared-filter-select]:min-w-0 [&_.shared-filter-select]:pr-3"
+-            data-relic-filter-controls
++            class="grid gap-[var(--relic-grid-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,18.5rem),1fr))]"
+           >
+-            <SearchBox
+-              value={$relicViewState.search}
+-              onValueChange={(search) => setRelicFilter({ search })}
+-              placeholder={$tr("relics.searchPlaceholder")}
+-              class="w-40 min-w-40 shrink-0"
+-            />
+-
+-            <!-- A select clips its value without an ellipsis. -->
+-            <label class="shared-filter-sort" title={$tr("relics.ownershipTitle")}>
+-              <span>{$tr("common.relics")}</span>
+-              <select
+-                class="shared-filter-select"
+-                value={$relicViewState.ownershipMode}
+-                on:change={setRelicOwnershipMode}
+-              >
+-                {#each OWNERSHIP_OPTIONS as [key, label]}
+-                  <option value={key}>{label}</option>
+-                {/each}
+-              </select>
+-            </label>
+-
+-            <label class="shared-filter-sort" title={$tr("relics.neededRewardTitle")}>
+-              <span>{$tr("relics.neededRewardLabel")}</span>
+-              <select
+-                class="shared-filter-select"
+-                data-relic-needed-reward
+-                value={$relicViewState.containsNeededReward ? "needed" : "any"}
+-                on:change={setRelicNeededReward}
+-              >
+-                {#each NEEDED_REWARD_OPTIONS as [key, label]}
+-                  <option value={key}>{label}</option>
+-                {/each}
+-              </select>
+-            </label>
+-
+-            <label class="shared-filter-sort" title={$tr("relics.qualityTitle")}>
+-              <span>{$tr("relics.qualityLabel")}</span>
+-              <select
+-                class="shared-filter-select"
+-                data-relic-quality
+-                value={$relicViewState.qualityMode}
+-                on:change={setRelicQualityMode}
+-              >
+-                {#each QUALITY_OPTIONS as [key, label]}
+-                  <option value={key}>{label}</option>
+-                {/each}
+-              </select>
+-            </label>
+-
+-            <label class="shared-filter-sort" title={$tr("relics.minOwnedTitle")}>
+-              <span>{$tr("relics.minOwnedLabel")}</span>
+-              <select
+-                class="shared-filter-select"
+-                data-relic-owned-above
+-                value={$relicViewState.ownedAbove}
+-                on:change={setRelicOwnedAbove}
+-              >
+-                {#each OWNED_ABOVE_OPTIONS as [value, label]}
+-                  <option {value}>{label}</option>
+-                {/each}
+-              </select>
+-            </label>
+-
+-            <label class="shared-filter-sort" title={$tr("relics.vaultedTitle")}>
+-              <span>{$tr("relics.vaultedLabel")}</span>
+-              <select
+-                class="shared-filter-select"
+-                value={$relicViewState.vaultedMode}
+-                on:change={setRelicVaultedMode}
+-              >
+-                {#each VAULTED_OPTIONS as [key, label]}
+-                  <option value={key}>{label}</option>
+-                {/each}
+-              </select>
+-            </label>
+-
+-            <label class="shared-filter-sort" title={$tr("relics.squadTitle")}>
+-              <span>{$tr("relics.squadLabel")}</span>
+-              <select
+-                class="shared-filter-select"
+-                value={$relicViewState.squadSize}
+-                on:change={setRelicSquadSize}
+-              >
+-                {#each SQUAD_OPTIONS as [size, label]}
+-                  <option value={size}>{label}</option>
+-                {/each}
+-              </select>
+-            </label>
+-
+-            <div class="shrink-0">
+-              <SortControl
+-                value={$relicViewState.sortMode}
+-                options={SORT_OPTIONS}
+-                direction={$relicViewState.sortDirection}
+-                onSelect={setRelicSortMode}
+-                onToggleDirection={toggleRelicSortDirection}
++            {#each groups as group (group.key)}
++              {@const selectedOwned = selectedOwnedQuality(
++                group,
++                ownedModeSelectedQualityByGroup[group.key],
++              )}
++              {@const selected = selectedEvDataForMode(
++                group,
++                $relicViewState.qualityMode,
++                selectedOwned,
++              )}
++              {@const rewardIcons = previewRewards(group)}
++              <RelicCompactCard
++                {group}
++                qualityMode={$relicViewState.qualityMode}
++                plain={$themeSettings.effects.relicCardStyle === "plain"}
++                {selectedOwned}
++                {selected}
++                {rewardIcons}
++                {ownedCount}
++                {isOwnedReward}
++                {rewardIconSrc}
++                {rewardTooltip}
++                {setOwnedQuality}
++                {openRelic}
+               />
+-            </div>
++            {/each}
+           </div>
+-        </div>
+-      </div>
+-    {:else if sectionId === "relics.grid"}
+-      {#if loading}
+-        <div class="empty-state"><p>{$tr("relics.loading")}</p></div>
+-      {:else if errorKey}
+-        <div class="empty-state"><p>{$tr(errorKey)}</p></div>
+-      {:else if groups.length === 0}
+-        <div class="empty-state"><p>{$tr("relics.empty")}</p></div>
+-      {:else}
+-        <div
+-          class="grid gap-[var(--relic-grid-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,18.5rem),1fr))]"
+-        >
+-          {#each groups as group (group.key)}
+-            {@const selectedOwned = selectedOwnedQuality(
+-              group,
+-              ownedModeSelectedQualityByGroup[group.key],
+-            )}
+-            {@const selected = selectedEvDataForMode(
+-              group,
+-              $relicViewState.qualityMode,
+-              selectedOwned,
+-            )}
+-            {@const rewardIcons = previewRewards(group)}
+-            <RelicCompactCard
+-              {group}
+-              qualityMode={$relicViewState.qualityMode}
+-              plain={$themeSettings.effects.relicCardStyle === "plain"}
+-              {selectedOwned}
+-              {selected}
+-              {rewardIcons}
+-              {ownedCount}
+-              {isOwnedReward}
+-              {rewardIconSrc}
+-              {rewardTooltip}
+-              {setOwnedQuality}
+-              {openRelic}
+-            />
+-          {/each}
+-        </div>
++        {/if}
+       {/if}
+-    {/if}
+-  </LayoutGrid>
++    </LayoutGrid>
++  {/if}
+ </section>
+diff --git a/tests/renderer/lib/relic/relicAdvisor.test.ts b/tests/renderer/lib/relic/relicAdvisor.test.ts
+new file mode 100644
+index 0000000..22cc1d3
+--- /dev/null
++++ b/tests/renderer/lib/relic/relicAdvisor.test.ts
+@@ -0,0 +1,208 @@
++import { describe, expect, it } from "vitest";
++
++import {
++  buildRelicTargets,
++  buildSurplusRelics,
++  primeTierOf,
++  type AdvisorItem,
++} from "../../../../src/lib/relic/relicAdvisor.js";
++import type { RewardNeedContext } from "../../../../src/lib/relic/rewardNeed.js";
++import type { ComponentInfo } from "../../../../src/types/inventory.js";
++import type {
++  OwnedCounts,
++  RelicDatabase,
++  RelicGroup,
++  RelicQuality,
++  RelicReward,
++} from "../../../../src/types/relics.js";
++
++const reward = (name: string, chance: number): RelicReward => ({
++  name,
++  rarity: "x",
++  chance,
++  urlName: null,
++  ducats: null,
++});
++
++const INTACT = [25.33, 25.33, 25.33, 11, 11, 2];
++const RADIANT = [16.67, 16.67, 16.67, 20, 20, 10];
++
++function group(key: string, names: string[]): RelicGroup {
++  const qualities: RelicGroup["qualities"] = {};
++  const table: Record<RelicQuality, number[]> = {
++    intact: INTACT,
++    exceptional: [23.33, 23.33, 23.33, 13, 13, 4],
++    flawless: [20, 20, 20, 17, 17, 6],
++    radiant: RADIANT,
++  };
++  for (const quality of Object.keys(table) as RelicQuality[]) {
++    qualities[quality] = {
++      uniqueName: null,
++      rewards: names.map((name, i) => reward(name, table[quality][i])),
++    };
++  }
++  return { key, name: key, tier: "Lith", code: key, imageUrl: null, qualities };
++}
++
++const part = (name: string, extra: Partial<ComponentInfo> = {}): ComponentInfo => ({
++  name,
++  uniqueName: `/P/${name}`,
++  itemCount: 1,
++  ownedCount: 0,
++  ...extra,
++});
++
++function setItem(name: string, components: ComponentInfo[]): AdvisorItem {
++  return {
++    name,
++    internalName: `/${name}`,
++    imageUrl: null,
++    category: "Warframes",
++    categoryLabel: "Warframes",
++    status: "missing",
++    rank: 0,
++    maxRank: 30,
++    isPrime: true,
++    masteryReq: 0,
++    vaulted: false,
++    tradable: true,
++    description: "",
++    masteryXpRemaining: 1000,
++    platinum: null,
++    estimatedCost: null,
++    owned: false,
++    foundryState: undefined,
++    components,
++    drops: [],
++    wikiaUrl: null,
++  };
++}
++
++const NOISE = ["Forma Blueprint", "Filler A", "Filler B", "Filler C", "Filler D"];
++
++describe("primeTierOf", () => {
++  it("ranks must-haves above S and defaults to unrated", () => {
++    expect(primeTierOf("Saryn Prime")).toBe("must");
++    expect(primeTierOf("Rhino Prime")).toBe("A");
++    expect(primeTierOf("Nobody Prime")).toBe("?");
++  });
++});
++
++describe("buildRelicTargets", () => {
++  const db: RelicDatabase = {
++    groups: {
++      L1: group("L1", ["Rhino Prime Chassis Blueprint", ...NOISE]),
++      L2: group("L2", ["Rhino Prime Systems Blueprint", ...NOISE]),
++      L3: group("L3", ["Zephyr Prime Neuroptics Blueprint", ...NOISE]),
++    },
++    byUniqueName: {},
++  };
++  const owned = (key: string, quality: RelicQuality = "intact"): OwnedCounts[string] => ({
++    intact: 0,
++    exceptional: 0,
++    flawless: 0,
++    radiant: 0,
++    [quality]: 2,
++  });
++
++  it("ranks a nearly done A set above a far B set and skips sets with no owned relic", () => {
++    const rhino = setItem("Rhino Prime", [
++      part("Rhino Prime Chassis Blueprint"),
++      part("Rhino Prime Systems Blueprint"),
++      part("Rhino Prime Neuroptics Blueprint", { ownedCount: 1, owned: true }),
++    ]);
++    const zephyr = setItem("Zephyr Prime", [
++      part("Zephyr Prime Neuroptics Blueprint"),
++      part("Zephyr Prime Chassis Blueprint"),
++      part("Zephyr Prime Systems Blueprint"),
++      part("Zephyr Prime Blueprint"),
++    ]);
++    const nothing = setItem("Excalibur Prime", [part("Excalibur Prime Chassis Blueprint")]);
++
++    const targets = buildRelicTargets([zephyr, nothing, rhino], db, {
++      L1: owned("L1"),
++      L2: owned("L2"),
++      L3: owned("L3"),
++    });
++
++    expect(targets.map((t) => t.item.name)).toEqual(["Rhino Prime", "Zephyr Prime"]);
++    expect(targets[0].tier).toBe("A");
++    expect(targets[0].partsMissing).toBe(2);
++    expect(targets[1].uncoveredParts).toBe(3);
++  });
++
++  it("advises a radiant refine only for a rare part", () => {
++    const rareDb: RelicDatabase = {
++      groups: { R: group("R", [...NOISE.slice(0, 5), "Rhino Prime Chassis Blueprint"]) },
++      byUniqueName: {},
++    };
++    const commonDb: RelicDatabase = {
++      groups: { C: group("C", ["Rhino Prime Chassis Blueprint", ...NOISE]) },
++      byUniqueName: {},
++    };
++    const rhino = setItem("Rhino Prime", [part("Rhino Prime Chassis Blueprint")]);
++
++    const rare = buildRelicTargets([rhino], rareDb, { R: owned("R") })[0].parts[0].options[0];
++    expect(rare.refine).toEqual({ to: "radiant", traces: 100, gain: 8 });
++
++    const common = buildRelicTargets([rhino], commonDb, { C: owned("C") })[0].parts[0].options[0];
++    expect(common.refine).toBeNull();
++  });
++
++  it("opens the best owned quality rather than the intact one", () => {
++    const rareDb: RelicDatabase = {
++      groups: { R: group("R", [...NOISE.slice(0, 5), "Rhino Prime Chassis Blueprint"]) },
++      byUniqueName: {},
++    };
++    const rhino = setItem("Rhino Prime", [part("Rhino Prime Chassis Blueprint")]);
++    const counts: OwnedCounts = { R: { intact: 3, exceptional: 0, flawless: 1, radiant: 0 } };
++    const option = buildRelicTargets([rhino], rareDb, counts)[0].parts[0].options[0];
++    expect(option.openQuality).toBe("flawless");
++    expect(option.openChance).toBe(6);
++  });
++
++  it("leaves finished and mastered sets out", () => {
++    const done = setItem("Rhino Prime", [part("Rhino Prime Chassis Blueprint", { owned: true })]);
++    const mastered = {
++      ...setItem("Saryn Prime", [part("Saryn Prime Chassis Blueprint")]),
++      status: "mastered" as const,
++    };
++    expect(buildRelicTargets([done, mastered], db, { L1: owned("L1") })).toEqual([]);
++  });
++});
++
++describe("buildSurplusRelics", () => {
++  const db: RelicDatabase = {
++    groups: {
++      DEAD: group("DEAD", [
++        "Done Prime Blueprint",
++        "Forma Blueprint",
++        "Mastered Prime Blueprint",
++        "X",
++        "Y",
++        "Z",
++      ]),
++      LIVE: group("LIVE", ["Done Prime Blueprint", "Wanted Prime Blueprint", "X", "Y", "Z", "W"]),
++    },
++    byUniqueName: {},
++  };
++  const counts: OwnedCounts = {
++    DEAD: { intact: 3, exceptional: 0, flawless: 0, radiant: 0 },
++    LIVE: { intact: 1, exceptional: 0, flawless: 0, radiant: 0 },
++  };
++  const fakeCtx = (wanted: (name: string) => boolean): RewardNeedContext =>
++    ({
++      safety: { ownedCounts: new Map(), degradedRules: ["unmasteredRecipe"], itemDb: {} },
++      building: new Set(),
++      mastery: new Map(),
++      uniqueNameOf: () => null,
++      ownedByName: (r: RelicReward) => !wanted(r.name),
++    }) as unknown as RewardNeedContext;
++
++  it("lists relics holding nothing wanted and ignores Forma by default", () => {
++    const ctx = fakeCtx((name) => name === "Wanted Prime Blueprint" || name === "Forma Blueprint");
++    // Forma reads as wanted, but the default verdict skips it.
++    expect(buildSurplusRelics(db, counts, ctx).map((r) => r.group.key)).toEqual(["DEAD"]);
++    expect(buildSurplusRelics(db, counts, ctx, true)).toEqual([]);
++  });
++});
