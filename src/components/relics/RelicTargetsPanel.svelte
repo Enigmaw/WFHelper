@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tr } from "../../lib/i18n.js";
+  import { matchesSearch } from "../../lib/filters.js";
   import { itemLabel } from "../../lib/itemLabel.js";
   import { fissureTierClass, RELIC_ICON_PATHS } from "../../lib/relic.js";
   import { relicMustHaves, toggleRelicMustHave } from "../../stores/relicAdvisor.js";
@@ -8,6 +9,7 @@
   import {
     primeTierRank,
     type PartPlan,
+    type PartPlanState,
     type PrimeTier,
     type SetTarget,
   } from "../../lib/relic/relicAdvisor.js";
@@ -23,6 +25,15 @@
 
   let minTier = $state<PrimeTier>("?");
   let nearOnly = $state(false);
+  let search = $state("");
+  let category = $state("all");
+  let advanceableOnly = $state(false);
+
+  const PART_STATE_KEY: Record<Exclude<PartPlanState, "missing">, string> = {
+    owned: "relics.advisor.part.owned",
+    blueprint: "common.blueprintOwnedNotBuilt",
+    building: "relics.advisor.part.building",
+  };
 
   const TIER_KEY = {
     must: "relics.advisor.tier.must",
@@ -44,11 +55,16 @@
     radiant: "relics.quality.radiant",
   };
 
+  const categories = $derived([...new Set(targets.map((target) => target.item.category))].sort());
+
   const shown = $derived(
     targets.filter(
       (target) =>
         primeTierRank(target.tier) <= primeTierRank(minTier) &&
-        (!nearOnly || target.partsMissing <= 2),
+        (!nearOnly || target.partsMissing <= 2) &&
+        (!advanceableOnly || target.hasRelics) &&
+        (category === "all" || target.item.category === category) &&
+        matchesSearch(target.item, search),
     ),
   );
 
@@ -67,6 +83,24 @@
 </script>
 
 <div class="mb-3 flex flex-wrap items-center gap-3">
+  <input
+    class="min-w-0 w-full rounded border border-border bg-bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-accent sm:w-64"
+    type="search"
+    bind:value={search}
+    placeholder={$tr("common.searchPlaceholder")}
+    aria-label={$tr("common.searchPlaceholder")}
+    data-search-focus
+    data-relic-advisor-search
+  />
+  <label class="shared-filter-sort">
+    <span>{$tr("common.category")}</span>
+    <select class="shared-filter-select" bind:value={category}>
+      <option value="all">{$tr("common.all")}</option>
+      {#each categories as cat (cat)}
+        <option value={cat}>{cat}</option>
+      {/each}
+    </select>
+  </label>
   <label class="shared-filter-sort">
     <span>{$tr("relics.advisor.minTier")}</span>
     <select class="shared-filter-select" bind:value={minTier}>
@@ -76,6 +110,10 @@
       <option value="B">{$tr("relics.advisor.atLeast", { tier: "B" })}</option>
       <option value="?">{$tr("common.all")}</option>
     </select>
+  </label>
+  <label class="flex items-center gap-2 text-sm text-text-secondary">
+    <input type="checkbox" bind:checked={advanceableOnly} />
+    {$tr("relics.advisor.advanceableOnly")}
   </label>
   <label class="flex items-center gap-2 text-sm text-text-secondary">
     <input type="checkbox" bind:checked={nearOnly} />
@@ -98,6 +136,7 @@
               src={target.item.imageUrl}
               alt={itemLabel(target.item)}
               auditKey={target.item.name}
+              cls="max-h-14 max-w-14 object-contain"
             />
             {#if $showVaultedBadges && target.item.vaulted}
               <span class="vault-badge" title={$tr("common.vaulted")}>V</span>
@@ -140,10 +179,19 @@
         <ul class="m-0 flex list-none flex-col gap-2 p-0">
           {#each target.parts as part (part.component.uniqueName ?? part.component.name)}
             <li class="text-sm">
-              <div class="font-medium text-text-body">
-                {partLabel(part)}{part.missing > 1 ? ` ×${part.missing}` : ""}
+              <div class="flex flex-wrap items-center gap-2 font-medium text-text-body">
+                <span class:text-text-muted={part.state !== "missing"}>
+                  {partLabel(part)}{part.missing > 1 ? ` ×${part.missing}` : ""}
+                </span>
+                {#if part.state !== "missing"}
+                  <span class="advisor-part-state advisor-part-state-{part.state}">
+                    {$tr(PART_STATE_KEY[part.state] as never)}
+                  </span>
+                {/if}
               </div>
-              {#if part.options.length === 0}
+              {#if part.state !== "missing"}
+                <!-- covered: nothing to open -->
+              {:else if part.options.length === 0}
                 <div class="text-xs text-text-muted">{$tr("relics.advisor.noRelic")}</div>
               {:else}
                 <ul class="m-0 mt-1 flex list-none flex-col gap-1 p-0">
@@ -197,6 +245,24 @@
 {/if}
 
 <style>
+  .advisor-part-state {
+    border: 1px solid color-mix(in oklab, var(--success) 40%, transparent);
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--success) 13%, transparent);
+    color: color-mix(in oklab, var(--success) 85%, white);
+    padding: 0.05rem 0.32rem;
+    font-family: var(--font-display);
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.2;
+  }
+  .advisor-part-state-blueprint {
+    border-color: color-mix(in oklab, var(--info) 44%, transparent);
+    background: color-mix(in oklab, var(--info) 14%, transparent);
+    color: color-mix(in oklab, var(--info) 84%, white);
+  }
   .advisor-tier {
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);

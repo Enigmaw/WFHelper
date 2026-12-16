@@ -69,10 +69,15 @@ interface RelicOption {
   refine: { to: RelicQuality; traces: number; gain: number } | null;
 }
 
+/** Where a part stands: still to find, or already covered one way or another. */
+export type PartPlanState = "missing" | "building" | "blueprint" | "owned";
+
 export interface PartPlan {
   component: ComponentInfo;
-  /** Copies still to find. */
+  state: PartPlanState;
+  /** Copies still to find; 0 once the part is covered. */
   missing: number;
+  /** Relics to open for it; empty for a part that is already covered. */
   options: RelicOption[];
 }
 
@@ -84,6 +89,8 @@ export interface SetTarget {
   partsMissing: number;
   /** Missing parts with no owned relic to open for them. */
   uncoveredParts: number;
+  /** At least one missing part has an owned relic to open. */
+  hasRelics: boolean;
   /** Chance the owned relics finish the set, one open each. */
   completionChance: number | null;
   parts: PartPlan[];
@@ -187,24 +194,40 @@ export function buildRelicTargets(
     const missing = missingMasteryComponents(item.components);
     if (missing.length === 0) continue;
 
+    const missingBy = new Map(missing.map((entry) => [entry.component, entry.count]));
     const matchers = missing.map((entry) => componentMatcher(item, entry.component));
-    const parts: PartPlan[] = missing.map((entry, index) => ({
-      component: entry.component,
-      missing: entry.count,
-      options: planOptions(
-        relicDb,
-        ownedCounts,
-        (reward) => matchingComponentIndex(reward, matchers) === index,
-      ),
-    }));
+    const parts: PartPlan[] = item.components.map((component) => {
+      const count = missingBy.get(component) ?? 0;
+      if (count === 0) {
+        const state: PartPlanState = component.blueprintHeld
+          ? "blueprint"
+          : component.building
+            ? "building"
+            : "owned";
+        return { component, state, missing: 0, options: [] };
+      }
+      const index = missing.findIndex((entry) => entry.component === component);
+      return {
+        component,
+        state: "missing",
+        missing: count,
+        options: planOptions(
+          relicDb,
+          ownedCounts,
+          (reward) => matchingComponentIndex(reward, matchers) === index,
+        ),
+      };
+    });
+    // Parts still to find come first, covered ones close the list.
+    parts.sort((a, b) => Number(b.missing > 0) - Number(a.missing > 0));
 
-    const coveredParts = parts.filter((part) => part.options.length > 0).length;
-    if (coveredParts === 0) continue;
+    const missingParts = parts.filter((part) => part.missing > 0);
+    const coveredParts = missingParts.filter((part) => part.options.length > 0).length;
 
     const partsMissing = missing.reduce((sum, entry) => sum + entry.count, 0);
     const tier = primeTierOf(item.name, mustHave);
-    const coverage = coveredParts / parts.length;
-    const completion = calculateOwnedRelicCompletion(item, pools);
+    const coverage = coveredParts / missingParts.length;
+    const completion = coveredParts > 0 ? calculateOwnedRelicCompletion(item, pools) : null;
 
     targets.push({
       item,
@@ -215,14 +238,17 @@ export function buildRelicTargets(
         0,
       ),
       partsMissing,
-      uncoveredParts: parts.length - coveredParts,
+      uncoveredParts: missingParts.length - coveredParts,
+      hasRelics: coveredParts > 0,
       completionChance: completion?.probability ?? null,
       parts,
     });
   }
 
+  // Sets with nothing to open stay listed, but below every set that can advance.
   return targets.sort(
     (a, b) =>
+      Number(b.hasRelics) - Number(a.hasRelics) ||
       b.score - a.score ||
       a.partsMissing - b.partsMissing ||
       a.item.name.localeCompare(b.item.name),
