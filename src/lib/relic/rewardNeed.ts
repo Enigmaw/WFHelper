@@ -60,3 +60,21 @@ export function rewardMark(reward: RelicReward, ctx: RewardNeedContext): RewardM
   if (isConsumableRelicReward(reward)) return null;
   return isRewardNeeded(reward, ctx) ? null : "notNeeded";
 }
+
+export type RewardNeedReason = "needed" | "owned" | "mastered" | "building" | "held" | "covered";
+
+/** Why a reward is, or is not, worth a relic. "owned" is the item itself, "held"
+ *  a part or blueprint already in the inventory, "covered" a part no remaining
+ *  build asks for. */
+export function rewardNeedReason(reward: RelicReward, ctx: RewardNeedContext): RewardNeedReason {
+  if (ctx.ownedByName(reward)) return "owned";
+  if (isRewardNeeded(reward, ctx)) return "needed";
+
+  const uniqueName = ctx.uniqueNameOf(reward);
+  if (!uniqueName) return "covered";
+  const aliases = componentUniqueNameAliases(uniqueName);
+  if (aliases.some((alias) => ctx.mastery.get(alias) === "mastered")) return "mastered";
+  if (aliases.some((alias) => ctx.building.has(alias))) return "building";
+  if (ownedComponentCount(uniqueName, ctx.safety.ownedCounts) > 0) return "held";
+  return "covered";
+}

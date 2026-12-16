@@ -94,7 +94,7 @@ export function componentPartState(component: ComponentInfo): PartState {
   return component.blueprintHeld === true ? "blueprint" : "owned";
 }
 
-function missingMasteryComponents(components: ComponentInfo[]): MissingMasteryComponent[] {
+export function missingMasteryComponents(components: ComponentInfo[]): MissingMasteryComponent[] {
   return components
     .map((component) => {
       const foundry =
@@ -355,7 +355,7 @@ function normalizePartName(value: string): string {
     .trim();
 }
 
-function componentMatcher(
+export function componentMatcher(
   item: MasteryRoadmapSourceItem,
   component: ComponentInfo,
 ): RelicComponentMatcher {
@@ -372,7 +372,10 @@ function componentMatcher(
   return { uniqueNames, names: new Set([fullName]) };
 }
 
-function matchingComponentIndex(reward: RelicReward, matchers: RelicComponentMatcher[]): number {
+export function matchingComponentIndex(
+  reward: RelicReward,
+  matchers: RelicComponentMatcher[],
+): number {
   const uniqueName = reward.uniqueName?.toLowerCase() || "";
   if (uniqueName) {
     const byUniqueName = matchers.findIndex((matcher) => matcher.uniqueNames.has(uniqueName));
@@ -383,7 +386,7 @@ function matchingComponentIndex(reward: RelicReward, matchers: RelicComponentMat
   return matchers.findIndex((matcher) => matcher.names.has(rewardName));
 }
 
-function buildOwnedRelicPools(
+export function buildOwnedRelicPools(
   relicDb: RelicDatabase | null,
   ownedCounts: OwnedCounts,
 ): OwnedRelicPool[] {
@@ -401,7 +404,7 @@ function buildOwnedRelicPools(
   return pools;
 }
 
-function calculateOwnedRelicCompletion(
+export function calculateOwnedRelicCompletion(
   item: MasteryRoadmapSourceItem,
   pools: OwnedRelicPool[],
 ): { probability: number; relicCount: number } | null {

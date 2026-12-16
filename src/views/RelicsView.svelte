@@ -31,7 +31,14 @@
     relicViewState,
     setRelicFilter,
   } from "../stores/relics.js";
-  import { foundryData, inventoryData, itemDb, parsedItems, wfmItems } from "../stores/data.js";
+  import {
+    componentOwnership,
+    foundryData,
+    inventoryData,
+    itemDb,
+    parsedItems,
+    wfmItems,
+  } from "../stores/data.js";
   import { masteryData } from "../stores/mastery.js";
   import { activeRelic } from "../stores/modals.js";
   import { priceCacheRevision } from "../stores/pricing.js";
@@ -55,6 +62,17 @@
   import LayoutGrid from "../components/layout/LayoutGrid.svelte";
   import RelicCompactCard from "../components/relics/RelicCompactCard.svelte";
   import RelicRewardLegend from "../components/relics/RelicRewardLegend.svelte";
+  import RelicSurplusPanel from "../components/relics/RelicSurplusPanel.svelte";
+  import RelicTargetsPanel from "../components/relics/RelicTargetsPanel.svelte";
+  import { buildPartState } from "../lib/craftingTree.js";
+  import { foundryBuildProducts } from "../lib/inventory/foundryResources.js";
+  import {
+    buildRelicTargets,
+    buildSurplusRelics,
+    hydrateAdvisorComponents,
+    type AdvisorItem,
+  } from "../lib/relic/relicAdvisor.js";
+  import type { ParsedItem } from "../types/inventory.js";
   import SearchBox from "../components/SearchBox.svelte";
   import SortControl from "../components/SortControl.svelte";
   import { worldData } from "../stores/world.js";
@@ -435,6 +453,61 @@
       )
     : null;
 
+  type RelicMode = "browse" | "targets" | "surplus";
+  let relicMode: RelicMode = "browse";
+  let surplusFormaCounts = false;
+  const MODE_OPTION_KEYS: Array<[RelicMode, MessageKey]> = [
+    ["browse", "relics.ownership.all"],
+    ["targets", "relics.mode.targets"],
+    ["surplus", "relics.mode.surplus"],
+  ];
+  $: MODE_TABS = MODE_OPTION_KEYS.map(([key, i18nKey]) => ({ key, label: $tr(i18nKey) }));
+
+  function advisorItemsOf(
+    items: ParsedItem[],
+    building: ReadonlySet<string>,
+    ownership: ReadonlyMap<string, number>,
+    db: typeof $itemDb,
+  ): AdvisorItem[] {
+    return items
+      .filter((item) => item.isPrime && (item.components?.length ?? 0) > 0)
+      .map((item) => ({
+        ...item,
+        masteryXpRemaining: item.masteryXpRemaining ?? 0,
+        platinum: null,
+        estimatedCost: null,
+        owned: item.currentlyOwned === true,
+        foundryState: undefined,
+        components: hydrateAdvisorComponents(item.components, building, (component) =>
+          component.uniqueName
+            ? buildPartState(
+                { uniqueName: component.uniqueName, count: component.itemCount || 1 },
+                ownership,
+                db,
+                item.uniqueName,
+              ) === "blueprint"
+            : false,
+        ),
+      }));
+  }
+
+  // Both advisor lists are only computed while their tab is open.
+  $: advisorItems =
+    relicMode === "targets" && $masteryData
+      ? advisorItemsOf(
+          $masteryData.items,
+          foundryBuildProducts($foundryData),
+          $componentOwnership,
+          $itemDb,
+        )
+      : [];
+  $: relicTargets =
+    relicMode === "targets" ? buildRelicTargets(advisorItems, $relicDb, $relicOwnedCounts) : [];
+  $: surplusRelics =
+    relicMode === "surplus"
+      ? buildSurplusRelics($relicDb, $relicOwnedCounts, needContext, surplusFormaCounts)
+      : [];
+
   // $relicEvRevision / $priceCacheRevision are listed as args (and ignored by the function) only so Svelte re-runs this.
   $: rows = computeFilteredRelicRows(
     $relicDb,
@@ -638,177 +711,196 @@
     </div>
   </div>
 
-  <LayoutGrid
-    view="relics"
-    gapClass="gap-y-4"
-    columnGapClass="gap-4"
-    sticky={["relics.filters"]}
-    let:sectionId
-  >
-    {#if sectionId === "relics.filters"}
-      <div data-tour="relic-filters">
-        <div class="flex flex-wrap items-end border-b border-border-subtle" data-relic-filter-row>
-          <div class="shrink-0" data-relic-tier-tabs>
-            <HeaderTabs
-              options={TIER_TABS}
-              activeKey={$relicViewState.tierFilter}
-              onSelect={(tierFilter) => setRelicFilter({ tierFilter })}
-            />
-          </div>
-          <div
-            class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 pb-2 [&_.shared-filter-select]:min-w-0 [&_.shared-filter-select]:pr-3"
-            data-relic-filter-controls
-          >
-            <SearchBox
-              value={$relicViewState.search}
-              onValueChange={(search) => setRelicFilter({ search })}
-              placeholder={$tr("relics.searchPlaceholder")}
-              class="w-40 min-w-40 shrink-0"
-            />
+  <div class="mb-3 border-b border-border-subtle" data-relic-mode-tabs>
+    <HeaderTabs
+      options={MODE_TABS}
+      activeKey={relicMode}
+      onSelect={(key) => (relicMode = key as RelicMode)}
+    />
+  </div>
 
-            <!-- A select clips its value without an ellipsis. -->
-            <label class="shared-filter-sort" title={$tr("relics.ownershipTitle")}>
-              <span>{$tr("common.relics")}</span>
-              <select
-                class="shared-filter-select"
-                value={$relicViewState.ownershipMode}
-                on:change={setRelicOwnershipMode}
-              >
-                {#each OWNERSHIP_OPTIONS as [key, label]}
-                  <option value={key}>{label}</option>
-                {/each}
-              </select>
-            </label>
-
-            <label class="shared-filter-sort" title={$tr("relics.neededRewardTitle")}>
-              <span>{$tr("relics.neededRewardLabel")}</span>
-              <select
-                class="shared-filter-select"
-                data-relic-needed-reward
-                value={$relicViewState.containsNeededReward ? "needed" : "any"}
-                on:change={setRelicNeededReward}
-              >
-                {#each NEEDED_REWARD_OPTIONS as [key, label]}
-                  <option value={key}>{label}</option>
-                {/each}
-              </select>
-            </label>
-
-            <label class="shared-filter-sort" title={$tr("relics.qualityTitle")}>
-              <span>{$tr("relics.qualityLabel")}</span>
-              <select
-                class="shared-filter-select"
-                data-relic-quality
-                value={$relicViewState.qualityMode}
-                on:change={setRelicQualityMode}
-              >
-                {#each QUALITY_OPTIONS as [key, label]}
-                  <option value={key}>{label}</option>
-                {/each}
-              </select>
-            </label>
-
-            <label class="shared-filter-sort" title={$tr("relics.minOwnedTitle")}>
-              <span>{$tr("relics.minOwnedLabel")}</span>
-              <select
-                class="shared-filter-select"
-                data-relic-owned-above
-                value={$relicViewState.ownedAbove}
-                on:change={setRelicOwnedAbove}
-              >
-                {#each OWNED_ABOVE_OPTIONS as [value, label]}
-                  <option {value}>{label}</option>
-                {/each}
-              </select>
-            </label>
-
-            <label class="shared-filter-sort" title={$tr("relics.vaultedTitle")}>
-              <span>{$tr("relics.vaultedLabel")}</span>
-              <select
-                class="shared-filter-select"
-                value={$relicViewState.vaultedMode}
-                on:change={setRelicVaultedMode}
-              >
-                {#each VAULTED_OPTIONS as [key, label]}
-                  <option value={key}>{label}</option>
-                {/each}
-              </select>
-            </label>
-
-            <label class="shared-filter-sort" title={$tr("relics.squadTitle")}>
-              <span>{$tr("relics.squadLabel")}</span>
-              <select
-                class="shared-filter-select"
-                value={$relicViewState.squadSize}
-                on:change={setRelicSquadSize}
-              >
-                {#each SQUAD_OPTIONS as [size, label]}
-                  <option value={size}>{label}</option>
-                {/each}
-              </select>
-            </label>
-
-            <div class="shrink-0">
-              <SortControl
-                value={effectiveSort}
-                options={SORT_OPTIONS}
-                direction={$relicViewState.sortDirection}
-                onSelect={setRelicSortMode}
-                onToggleDirection={toggleRelicSortDirection}
-                {...unavailableReason === undefined
-                  ? {}
-                  : {
-                      disabledOptions: ["need"],
-                      optionTitles: { need: unavailableReason },
-                      title: unavailableReason,
-                    }}
+  {#if relicMode === "targets"}
+    <RelicTargetsPanel targets={relicTargets} {openRelic} />
+  {:else if relicMode === "surplus"}
+    <RelicSurplusPanel
+      relics={surplusRelics}
+      formaCounts={surplusFormaCounts}
+      onFormaChange={(value) => (surplusFormaCounts = value)}
+      {openRelic}
+    />
+  {:else}
+    <LayoutGrid
+      view="relics"
+      gapClass="gap-y-4"
+      columnGapClass="gap-4"
+      sticky={["relics.filters"]}
+      let:sectionId
+    >
+      {#if sectionId === "relics.filters"}
+        <div data-tour="relic-filters">
+          <div class="flex flex-wrap items-end border-b border-border-subtle" data-relic-filter-row>
+            <div class="shrink-0" data-relic-tier-tabs>
+              <HeaderTabs
+                options={TIER_TABS}
+                activeKey={$relicViewState.tierFilter}
+                onSelect={(tierFilter) => setRelicFilter({ tierFilter })}
               />
+            </div>
+            <div
+              class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 pb-2 [&_.shared-filter-select]:min-w-0 [&_.shared-filter-select]:pr-3"
+              data-relic-filter-controls
+            >
+              <SearchBox
+                value={$relicViewState.search}
+                onValueChange={(search) => setRelicFilter({ search })}
+                placeholder={$tr("relics.searchPlaceholder")}
+                class="w-40 min-w-40 shrink-0"
+              />
+
+              <!-- A select clips its value without an ellipsis. -->
+              <label class="shared-filter-sort" title={$tr("relics.ownershipTitle")}>
+                <span>{$tr("common.relics")}</span>
+                <select
+                  class="shared-filter-select"
+                  value={$relicViewState.ownershipMode}
+                  on:change={setRelicOwnershipMode}
+                >
+                  {#each OWNERSHIP_OPTIONS as [key, label]}
+                    <option value={key}>{label}</option>
+                  {/each}
+                </select>
+              </label>
+
+              <label class="shared-filter-sort" title={$tr("relics.neededRewardTitle")}>
+                <span>{$tr("relics.neededRewardLabel")}</span>
+                <select
+                  class="shared-filter-select"
+                  data-relic-needed-reward
+                  value={$relicViewState.containsNeededReward ? "needed" : "any"}
+                  on:change={setRelicNeededReward}
+                >
+                  {#each NEEDED_REWARD_OPTIONS as [key, label]}
+                    <option value={key}>{label}</option>
+                  {/each}
+                </select>
+              </label>
+
+              <label class="shared-filter-sort" title={$tr("relics.qualityTitle")}>
+                <span>{$tr("relics.qualityLabel")}</span>
+                <select
+                  class="shared-filter-select"
+                  data-relic-quality
+                  value={$relicViewState.qualityMode}
+                  on:change={setRelicQualityMode}
+                >
+                  {#each QUALITY_OPTIONS as [key, label]}
+                    <option value={key}>{label}</option>
+                  {/each}
+                </select>
+              </label>
+
+              <label class="shared-filter-sort" title={$tr("relics.minOwnedTitle")}>
+                <span>{$tr("relics.minOwnedLabel")}</span>
+                <select
+                  class="shared-filter-select"
+                  data-relic-owned-above
+                  value={$relicViewState.ownedAbove}
+                  on:change={setRelicOwnedAbove}
+                >
+                  {#each OWNED_ABOVE_OPTIONS as [value, label]}
+                    <option {value}>{label}</option>
+                  {/each}
+                </select>
+              </label>
+
+              <label class="shared-filter-sort" title={$tr("relics.vaultedTitle")}>
+                <span>{$tr("relics.vaultedLabel")}</span>
+                <select
+                  class="shared-filter-select"
+                  value={$relicViewState.vaultedMode}
+                  on:change={setRelicVaultedMode}
+                >
+                  {#each VAULTED_OPTIONS as [key, label]}
+                    <option value={key}>{label}</option>
+                  {/each}
+                </select>
+              </label>
+
+              <label class="shared-filter-sort" title={$tr("relics.squadTitle")}>
+                <span>{$tr("relics.squadLabel")}</span>
+                <select
+                  class="shared-filter-select"
+                  value={$relicViewState.squadSize}
+                  on:change={setRelicSquadSize}
+                >
+                  {#each SQUAD_OPTIONS as [size, label]}
+                    <option value={size}>{label}</option>
+                  {/each}
+                </select>
+              </label>
+
+              <div class="shrink-0">
+                <SortControl
+                  value={effectiveSort}
+                  options={SORT_OPTIONS}
+                  direction={$relicViewState.sortDirection}
+                  onSelect={setRelicSortMode}
+                  onToggleDirection={toggleRelicSortDirection}
+                  {...unavailableReason === undefined
+                    ? {}
+                    : {
+                        disabledOptions: ["need"],
+                        optionTitles: { need: unavailableReason },
+                        title: unavailableReason,
+                      }}
+                />
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    {:else if sectionId === "relics.grid"}
-      {#if loading}
-        <div class="empty-state"><p>{$tr("relics.loading")}</p></div>
-      {:else if errorKey}
-        <div class="empty-state"><p>{$tr(errorKey)}</p></div>
-      {:else if rows.length === 0}
-        <div class="empty-state"><p>{$tr("relics.empty")}</p></div>
-      {:else}
-        <!-- Top of the relic list, not the collapsible filters, so collapsing them never hides the key. -->
-        {#if $inventoryData}
-          <RelicRewardLegend />
+      {:else if sectionId === "relics.grid"}
+        {#if loading}
+          <div class="empty-state"><p>{$tr("relics.loading")}</p></div>
+        {:else if errorKey}
+          <div class="empty-state"><p>{$tr(errorKey)}</p></div>
+        {:else if rows.length === 0}
+          <div class="empty-state"><p>{$tr("relics.empty")}</p></div>
+        {:else}
+          <!-- Top of the relic list, not the collapsible filters, so collapsing them never hides the key. -->
+          {#if $inventoryData}
+            <RelicRewardLegend />
+          {/if}
+          <div
+            class="grid gap-[var(--relic-grid-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,18.5rem),1fr))]"
+          >
+            {#each rows as { group, selectedOwned, selected, needLevel, needChance: chance, goldPlat } (group.key)}
+              {@const rewardIcons = previewRewards(group)}
+              <RelicCompactCard
+                {group}
+                qualityMode={$relicViewState.qualityMode}
+                plain={$themeSettings.effects.relicCardStyle === "plain"}
+                {needLevel}
+                {chance}
+                {goldPlat}
+                showGoldPlat={effectiveSort === "gold"}
+                squadSize={$relicViewState.squadSize}
+                {varziaStockKnown}
+                varzia={varziaKeys?.has(group.key) ?? false}
+                {selectedOwned}
+                {selected}
+                {rewardIcons}
+                {highlightedRewardKey}
+                {ownedCount}
+                {rewardMark}
+                {rewardIconSrc}
+                {rewardTooltip}
+                {setOwnedQuality}
+                {openRelic}
+              />
+            {/each}
+          </div>
         {/if}
-        <div
-          class="grid gap-[var(--relic-grid-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,18.5rem),1fr))]"
-        >
-          {#each rows as { group, selectedOwned, selected, needLevel, needChance: chance, goldPlat } (group.key)}
-            {@const rewardIcons = previewRewards(group)}
-            <RelicCompactCard
-              {group}
-              qualityMode={$relicViewState.qualityMode}
-              plain={$themeSettings.effects.relicCardStyle === "plain"}
-              {needLevel}
-              {chance}
-              {goldPlat}
-              showGoldPlat={effectiveSort === "gold"}
-              squadSize={$relicViewState.squadSize}
-              {varziaStockKnown}
-              varzia={varziaKeys?.has(group.key) ?? false}
-              {selectedOwned}
-              {selected}
-              {rewardIcons}
-              {highlightedRewardKey}
-              {ownedCount}
-              {rewardMark}
-              {rewardIconSrc}
-              {rewardTooltip}
-              {setOwnedQuality}
-              {openRelic}
-            />
-          {/each}
-        </div>
       {/if}
-    {/if}
-  </LayoutGrid>
+    </LayoutGrid>
+  {/if}
 </section>
