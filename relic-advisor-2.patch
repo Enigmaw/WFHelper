@@ -1,0 +1,715 @@
+diff --git a/src/components/relics/RelicSurplusPanel.svelte b/src/components/relics/RelicSurplusPanel.svelte
+index 784bede..bbc0c3a 100644
+--- a/src/components/relics/RelicSurplusPanel.svelte
++++ b/src/components/relics/RelicSurplusPanel.svelte
+@@ -1,6 +1,6 @@
+ <script lang="ts">
+   import { tr } from "../../lib/i18n.js";
+-  import { QUALITY_MODES } from "../../lib/relic.js";
++  import { fissureTierClass, QUALITY_MODES, RELIC_ICON_PATHS } from "../../lib/relic.js";
+   import type { RewardNeedReason } from "../../lib/relic/rewardNeed.js";
+   import type { SurplusRelic } from "../../lib/relic/relicAdvisor.js";
+   import type { RelicGroup } from "../../types/relics.js";
+@@ -30,6 +30,12 @@
+ 
+   const shown = $derived(relics.filter((entry) => tier === "all" || entry.group.tier === tier));
+   const totalCopies = $derived(shown.reduce((sum, entry) => sum + entry.ownedTotal, 0));
++  function relicIcon(group: RelicGroup): string {
++    return (
++      group.imageUrl || RELIC_ICON_PATHS[fissureTierClass(group.tier)] || RELIC_ICON_PATHS.default
++    );
++  }
++
+   const tiers = ["Lith", "Meso", "Neo", "Axi", "Requiem"];
+ </script>
+ 
+@@ -63,9 +69,14 @@
+     {#each shown as entry (entry.group.key)}
+       <article class="rounded border border-border-subtle p-3" data-relic-surplus={entry.group.key}>
+         <header class="mb-2 flex flex-wrap items-center gap-2">
+-          <button type="button" class="btn-secondary btn-sm" onclick={() => openRelic(entry.group)}>
+-            {entry.group.tier}
+-            {entry.group.code}
++          <button type="button" class="advisor-relic" onclick={() => openRelic(entry.group)}>
++            <img
++              src={relicIcon(entry.group)}
++              alt=""
++              class="h-6 w-6 object-contain"
++              loading="lazy"
++            />
++            {entry.group.name}
+           </button>
+           <span class="text-sm text-text-secondary tabular-nums">
+             {QUALITY_MODES.filter((quality) => entry.ownedByQuality[quality] > 0)
+@@ -75,9 +86,12 @@
+               )
+               .join(" · ")}
+           </span>
+-          {#if entry.group.vaulted}
+-            <span class="ml-auto text-xs text-text-muted">{$tr("common.vaulted")}</span>
+-          {/if}
++          <span
++            class="vault-badge vault-badge--inline ml-auto"
++            class:vault-badge--open={!entry.group.vaulted}
++            title={entry.group.vaulted ? $tr("common.vaulted") : $tr("common.unvaulted")}
++            >{entry.group.vaulted ? "V" : "U"}</span
++          >
+         </header>
+         <ul class="m-0 flex list-none flex-col gap-0.5 p-0 text-xs">
+           {#each entry.rewards as { reward, reason } (reward.name)}
+@@ -91,3 +105,22 @@
+     {/each}
+   </div>
+ {/if}
++
++<style>
++  .advisor-relic {
++    display: inline-flex;
++    align-items: center;
++    gap: 0.35rem;
++    border: 0;
++    background: transparent;
++    padding: 0;
++    cursor: pointer;
++    font-family: var(--font-display);
++    font-size: 0.85rem;
++    font-weight: 600;
++    color: var(--text-primary);
++  }
++  .advisor-relic:hover {
++    text-decoration: underline;
++  }
++</style>
+diff --git a/src/components/relics/RelicTargetsPanel.svelte b/src/components/relics/RelicTargetsPanel.svelte
+index 840aa6e..282138a 100644
+--- a/src/components/relics/RelicTargetsPanel.svelte
++++ b/src/components/relics/RelicTargetsPanel.svelte
+@@ -1,6 +1,10 @@
+ <script lang="ts">
+   import { tr } from "../../lib/i18n.js";
+   import { itemLabel } from "../../lib/itemLabel.js";
++  import { fissureTierClass, RELIC_ICON_PATHS } from "../../lib/relic.js";
++  import { relicMustHaves, toggleRelicMustHave } from "../../stores/relicAdvisor.js";
++  import { showVaultedBadges } from "../../stores/preferences.js";
++  import ItemImage from "../ItemImage.svelte";
+   import {
+     primeTierRank,
+     type PartPlan,
+@@ -27,13 +31,6 @@
+     B: "relics.advisor.tier.b",
+     "?": "rivens.grade.unrated",
+   } as const;
+-  const TIER_CLASS: Record<PrimeTier, string> = {
+-    must: "bg-accent-blue/25 text-text-primary",
+-    S: "bg-success/20 text-text-primary",
+-    A: "bg-info/20 text-text-primary",
+-    B: "bg-surface-hover text-text-secondary",
+-    "?": "bg-surface-hover text-text-muted",
+-  };
+   const QUALITY_KEY: Record<
+     RelicQuality,
+     | "relics.quality.intact"
+@@ -55,6 +52,11 @@
+     ),
+   );
+ 
++  function relicIcon(group: RelicGroup): string {
++    const key = fissureTierClass(group.tier);
++    return group.imageUrl || RELIC_ICON_PATHS[key] || RELIC_ICON_PATHS.default;
++  }
++
+   function partLabel(part: PartPlan): string {
+     return part.component.displayName ?? part.component.name;
+   }
+@@ -90,22 +92,41 @@
+   <div class="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))]">
+     {#each shown as target (target.item.name)}
+       <article class="rounded border border-border-subtle p-3" data-relic-target={target.item.name}>
+-        <header class="mb-2 flex flex-wrap items-center gap-2">
+-          <h3 class="m-0 text-base font-semibold text-text-primary">
+-            {itemLabel(target.item)}
+-          </h3>
+-          <span class="rounded px-1.5 py-0.5 text-xs font-semibold {TIER_CLASS[target.tier]}">
+-            {$tr(TIER_KEY[target.tier])}
++        <header class="mb-2 flex items-center gap-3">
++          <span class="relative flex h-14 w-14 shrink-0 items-center justify-center">
++            <ItemImage
++              src={target.item.imageUrl}
++              alt={itemLabel(target.item)}
++              auditKey={target.item.name}
++            />
++            {#if $showVaultedBadges && target.item.vaulted}
++              <span class="vault-badge" title={$tr("common.vaulted")}>V</span>
++            {/if}
+           </span>
+-          {#if target.item.vaulted}
+-            <span class="text-xs text-text-muted">{$tr("common.vaulted")}</span>
+-          {/if}
+-          <span class="ml-auto text-xs text-text-secondary tabular-nums">
+-            {$tr("relics.advisor.partsMissing", {
+-              missing: target.partsMissing,
+-              total: target.partsTotal,
+-            })}
++          <span class="flex min-w-0 flex-1 flex-col gap-0.5">
++            <span class="item-name">{itemLabel(target.item)}</span>
++            <span class="item-type tabular-nums">
++              {$tr("relics.advisor.partsMissing", {
++                missing: target.partsMissing,
++                total: target.partsTotal,
++              })}
++            </span>
+           </span>
++          <span class="advisor-tier advisor-tier-{target.tier === '?' ? 'none' : target.tier}">
++            {$tr(TIER_KEY[target.tier])}
++          </span>
++          <button
++            type="button"
++            class="advisor-star"
++            class:active={$relicMustHaves.has(target.item.name)}
++            aria-pressed={$relicMustHaves.has(target.item.name)}
++            title={$tr(
++              $relicMustHaves.has(target.item.name)
++                ? "relics.advisor.mustHave.remove"
++                : "relics.advisor.mustHave.add",
++            )}
++            onclick={() => toggleRelicMustHave(target.item.name)}>★</button
++          >
+         </header>
+ 
+         {#if target.completionChance != null}
+@@ -130,11 +151,16 @@
+                     <li class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                       <button
+                         type="button"
+-                        class="btn-secondary btn-sm"
++                        class="advisor-relic"
+                         onclick={() => openRelic(option.group)}
+                       >
+-                        {option.group.tier}
+-                        {option.group.code}
++                        <img
++                          src={relicIcon(option.group)}
++                          alt=""
++                          class="h-6 w-6 object-contain"
++                          loading="lazy"
++                        />
++                        {option.group.name}
+                       </button>
+                       <span class="text-text-secondary tabular-nums">
+                         {$tr("relics.advisor.openNow", {
+@@ -151,9 +177,13 @@
+                           })}
+                         </span>
+                       {/if}
+-                      {#if option.group.vaulted}
+-                        <span class="text-text-muted">{$tr("common.vaulted")}</span>
+-                      {/if}
++                      <span
++                        class="vault-badge vault-badge--inline"
++                        class:vault-badge--open={!option.group.vaulted}
++                        title={option.group.vaulted
++                          ? $tr("common.vaulted")
++                          : $tr("common.unvaulted")}>{option.group.vaulted ? "V" : "U"}</span
++                      >
+                     </li>
+                   {/each}
+                 </ul>
+@@ -165,3 +195,66 @@
+     {/each}
+   </div>
+ {/if}
++
++<style>
++  .advisor-tier {
++    border: 1px solid var(--border-subtle);
++    border-radius: var(--radius-sm);
++    padding: 0.08rem 0.32rem;
++    font-family: var(--font-display);
++    font-size: 0.62rem;
++    font-weight: 700;
++    letter-spacing: 0.04em;
++    text-transform: uppercase;
++    line-height: 1.2;
++    color: var(--text-secondary);
++  }
++  .advisor-tier-must {
++    border-color: color-mix(in oklab, var(--accent) 55%, transparent);
++    background: color-mix(in oklab, var(--accent) 20%, transparent);
++    color: var(--text-primary);
++  }
++  .advisor-tier-S {
++    border-color: color-mix(in oklab, var(--success) 45%, transparent);
++    background: color-mix(in oklab, var(--success) 15%, transparent);
++    color: color-mix(in oklab, var(--success) 85%, white);
++  }
++  .advisor-tier-A {
++    border-color: color-mix(in oklab, var(--info) 44%, transparent);
++    background: color-mix(in oklab, var(--info) 14%, transparent);
++    color: color-mix(in oklab, var(--info) 84%, white);
++  }
++  .advisor-tier-B,
++  .advisor-tier-none {
++    color: var(--text-muted);
++  }
++  .advisor-star {
++    border: 0;
++    background: transparent;
++    padding: 0 0.2rem;
++    font-size: 1.15rem;
++    line-height: 1;
++    cursor: pointer;
++    color: var(--text-muted);
++  }
++  .advisor-star:hover,
++  .advisor-star.active {
++    color: var(--accent);
++  }
++  .advisor-relic {
++    display: inline-flex;
++    align-items: center;
++    gap: 0.35rem;
++    border: 0;
++    background: transparent;
++    padding: 0;
++    cursor: pointer;
++    font-family: var(--font-display);
++    font-size: 0.85rem;
++    font-weight: 600;
++    color: var(--text-primary);
++  }
++  .advisor-relic:hover {
++    text-decoration: underline;
++  }
++</style>
+diff --git a/src/data/primeTiers.json b/src/data/primeTiers.json
+index ba78214..4558544 100644
+--- a/src/data/primeTiers.json
++++ b/src/data/primeTiers.json
+@@ -1,68 +1,171 @@
+ {
+-  "_comment": "Starter tier list for the relic advisor. Keys are English item names. Edit freely: an unlisted item counts as unrated. mustHave outranks S.",
+-  "mustHave": [
+-    "Saryn Prime",
+-    "Revenant Prime",
+-    "Mesa Prime",
+-    "Volt Prime",
+-    "Equinox Prime",
+-    "Octavia Prime",
+-    "Nekros Prime"
+-  ],
++  "_comment": "Prime tier list (Overframe, filtered to relic-farmable Prime equipment). Edit freely: an item not listed counts as unrated. Must-haves are chosen in the app, not here.",
+   "tiers": {
++    "Wisp Prime": "S",
+     "Saryn Prime": "S",
+-    "Revenant Prime": "S",
+-    "Mesa Prime": "S",
+-    "Volt Prime": "S",
+-    "Equinox Prime": "S",
+     "Octavia Prime": "S",
+-    "Nekros Prime": "S",
+-    "Harrow Prime": "S",
+-    "Gauss Prime": "S",
+-    "Rhino Prime": "A",
+-    "Nidus Prime": "A",
+-    "Protea Prime": "A",
+-    "Baruuk Prime": "A",
+-    "Inaros Prime": "A",
++    "Mesa Prime": "S",
++    "Revenant Prime": "A",
++    "Kullervo Prime": "A",
+     "Khora Prime": "A",
+-    "Gara Prime": "A",
+-    "Banshee Prime": "A",
+-    "Trinity Prime": "A",
+-    "Nova Prime": "A",
+-    "Limbo Prime": "A",
+-    "Titania Prime": "A",
+-    "Chroma Prime": "A",
+-    "Wukong Prime": "A",
++    "Gauss Prime": "A",
++    "Volt Prime": "A",
++    "Protea Prime": "A",
+     "Mirage Prime": "A",
++    "Nova Prime": "A",
+     "Xaku Prime": "A",
+-    "Yareli Prime": "A",
+-    "Grendel Prime": "A",
++    "Wukong Prime": "A",
++    "Titania Prime": "A",
++    "Nidus Prime": "A",
++    "Rhino Prime": "A",
++    "Gara Prime": "A",
++    "Baruuk Prime": "A",
++    "Harrow Prime": "A",
++    "Nezha Prime": "A",
++    "Sevagoth Prime": "A",
++    "Nekros Prime": "A",
+     "Styanax Prime": "A",
+-    "Caliban Prime": "A",
++    "Mag Prime": "A",
++    "Hildryn Prime": "A",
++    "Garuda Prime": "A",
++    "Trinity Prime": "A",
+     "Lavos Prime": "A",
+-    "Zephyr Prime": "B",
++    "Vauban Prime": "A",
++    "Ember Prime": "B",
++    "Valkyr Prime": "B",
++    "Ash Prime": "B",
++    "Equinox Prime": "B",
+     "Ivara Prime": "B",
+-    "Nezha Prime": "B",
++    "Zephyr Prime": "B",
++    "Frost Prime": "B",
++    "Chroma Prime": "B",
++    "Oberon Prime": "B",
++    "Caliban Prime": "B",
+     "Hydroid Prime": "B",
++    "Inaros Prime": "B",
++    "Grendel Prime": "B",
++    "Limbo Prime": "B",
+     "Atlas Prime": "B",
+-    "Oberon Prime": "B",
+-    "Excalibur Prime": "B",
+-    "Lex Prime": "S",
++    "Banshee Prime": "B",
++    "Nyx Prime": "B",
++    "Loki Prime": "B",
++    "Cedo Prime": "S",
+     "Acceltra Prime": "S",
+-    "Kronen Prime": "S",
+-    "Gram Prime": "S",
+-    "Soma Prime": "A",
+-    "Tigris Prime": "A",
+-    "Boltor Prime": "A",
++    "Phantasma Prime": "S",
++    "Rubico Prime": "S",
++    "Trumna Prime": "S",
++    "Strun Prime": "S",
+     "Latron Prime": "A",
++    "Fulmin Prime": "A",
++    "Perigale Prime": "A",
++    "Vadarya Prime": "A",
+     "Burston Prime": "A",
+-    "Nikana Prime": "A",
+-    "Redeemer Prime": "A",
+-    "Reaper Prime": "A",
+-    "Zakti Prime": "A",
++    "Afentis Prime": "A",
++    "Corinth Prime": "A",
++    "Vectis Prime": "A",
++    "Daikyu Prime": "A",
++    "Gotva Prime": "A",
++    "Boar Prime": "A",
++    "Soma Prime": "A",
++    "Astilla Prime": "A",
++    "Boltor Prime": "A",
++    "Tenora Prime": "A",
++    "Baza Prime": "A",
++    "Scourge Prime": "A",
++    "Tigris Prime": "A",
++    "Steflos Prime": "A",
+     "Tiberon Prime": "A",
+-    "Akjagara Prime": "A",
++    "Sybaris Prime": "A",
+     "Braton Prime": "B",
+-    "Paris Prime": "B"
++    "Nagantaka Prime": "B",
++    "Alternox Prime": "B",
++    "Cernos Prime": "B",
++    "Paris Prime": "B",
++    "Panthera Prime": "B",
++    "Zhuge Prime": "B",
++    "Stradavar Prime": "B",
++    "Epitaph Prime": "S",
++    "Kompressa Prime": "S",
++    "Akarius Prime": "S",
++    "Pyrana Prime": "S",
++    "Athodai Prime": "A",
++    "Knell Prime": "A",
++    "Aksomati Prime": "A",
++    "Lex Prime": "A",
++    "Akjagara Prime": "A",
++    "Hystrix Prime": "A",
++    "Akstiletto Prime": "A",
++    "Euphona Prime": "A",
++    "Sicarus Prime": "A",
++    "Zakti Prime": "A",
++    "Zylok Prime": "A",
++    "Velox Prime": "A",
++    "Sagek Prime": "A",
++    "Pandero Prime": "A",
++    "Akmagnus Prime": "A",
++    "Magnus Prime": "A",
++    "Akvasto Prime": "A",
++    "Akbolto Prime": "B",
++    "Aklex Prime": "B",
++    "Vasto Prime": "B",
++    "Afuris Prime": "B",
++    "Ballistica Prime": "B",
++    "Spira Prime": "B",
++    "Hikou Prime": "B",
++    "Akbronco Prime": "B",
++    "Bronco Prime": "B",
++    "Okina Prime": "S",
++    "Nikana Prime": "S",
++    "Kronen Prime": "S",
++    "Guandao Prime": "S",
++    "Dual Keres Prime": "S",
++    "Reaper Prime": "S",
++    "Venka Prime": "S",
++    "Redeemer Prime": "S",
++    "Corufell Prime": "S",
++    "Gram Prime": "S",
++    "Orthos Prime": "A",
++    "Quassus Prime": "A",
++    "Venato Prime": "A",
++    "Nami Skyla Prime": "A",
++    "War Prime": "A",
++    "Gunsen Prime": "A",
++    "Tatsu Prime": "A",
++    "Pangolin Prime": "A",
++    "Galatine Prime": "A",
++    "Silva & Aegis Prime": "A",
++    "Sarofang Prime": "A",
++    "Karyst Prime": "A",
++    "Dual Zoren Prime": "A",
++    "Dual Kamas Prime": "A",
++    "Destreza Prime": "A",
++    "Dakra Prime": "A",
++    "Ninkondi Prime": "A",
++    "Fragor Prime": "A",
++    "Galariak Prime": "A",
++    "Kestrel Prime": "A",
++    "Volnus Prime": "A",
++    "Tipedo Prime": "A",
++    "Tekko Prime": "A",
++    "Bo Prime": "A",
++    "Scindo Prime": "A",
++    "Masseter Prime": "A",
++    "Cobra & Crane Prime": "B",
++    "Fang Prime": "B",
++    "Kogake Prime": "B",
++    "Ankyros Prime": "B",
++    "Larkspur Prime": "S",
++    "Corvas Prime": "A",
++    "Verglas Prime": "S",
++    "Deconstructor Prime": "A",
++    "Sweeper Prime": "A",
++    "Deth Machine Rifle Prime": "A",
++    "Burst Laser Prime": "B",
++    "Prime Laser Rifle": "B",
++    "Carrier Prime": "A",
++    "Helios Prime": "S",
++    "Wyrm Prime": "A",
++    "Dethcube Prime": "A",
++    "Shade Prime": "B"
+   }
+ }
+diff --git a/src/i18n/de.json b/src/i18n/de.json
+index 05fa362..0a5ed8a 100644
+--- a/src/i18n/de.json
++++ b/src/i18n/de.json
+@@ -2752,5 +2752,7 @@
+   "relics.surplus.reason.owned": "Bereits im Besitz",
+   "relics.surplus.reason.building": "In der Schmiede",
+   "relics.surplus.reason.held": "Teil oder Bauplan vorhanden",
+-  "relics.surplus.reason.covered": "Kein Bau braucht es"
++  "relics.surplus.reason.covered": "Kein Bau braucht es",
++  "relics.advisor.mustHave.add": "Als Pflicht markieren",
++  "relics.advisor.mustHave.remove": "Pflicht-Markierung entfernen"
+ }
+diff --git a/src/i18n/en.json b/src/i18n/en.json
+index 46a3c0e..0b8e8ab 100644
+--- a/src/i18n/en.json
++++ b/src/i18n/en.json
+@@ -2772,5 +2772,7 @@
+   "relics.surplus.reason.owned": "Already owned",
+   "relics.surplus.reason.building": "In the foundry",
+   "relics.surplus.reason.held": "Part or blueprint held",
+-  "relics.surplus.reason.covered": "No build asks for it"
++  "relics.surplus.reason.covered": "No build asks for it",
++  "relics.advisor.mustHave.add": "Mark as must-have",
++  "relics.advisor.mustHave.remove": "Remove must-have"
+ }
+diff --git a/src/i18n/zh.json b/src/i18n/zh.json
+index c7aac07..489e09b 100644
+--- a/src/i18n/zh.json
++++ b/src/i18n/zh.json
+@@ -2752,5 +2752,7 @@
+   "relics.surplus.reason.owned": "已拥有",
+   "relics.surplus.reason.building": "铸造中",
+   "relics.surplus.reason.held": "已有部件或蓝图",
+-  "relics.surplus.reason.covered": "没有制作需要它"
++  "relics.surplus.reason.covered": "没有制作需要它",
++  "relics.advisor.mustHave.add": "标记为必备",
++  "relics.advisor.mustHave.remove": "取消必备标记"
+ }
+diff --git a/src/lib/relic/relicAdvisor.ts b/src/lib/relic/relicAdvisor.ts
+index 5ee9749..f956d34 100644
+--- a/src/lib/relic/relicAdvisor.ts
++++ b/src/lib/relic/relicAdvisor.ts
+@@ -37,9 +37,12 @@ const TIER_ORDER: PrimeTier[] = ["must", "S", "A", "B", "?"];
+ const MIN_REFINE_GAIN = 3;
+ 
+ const tierTable = primeTiers.tiers as Record<string, string>;
+-const mustHave = new Set(primeTiers.mustHave);
+ 
+-export function primeTierOf(itemName: string): PrimeTier {
++/** The shipped tier, or "must" when the player starred the item themselves. */
++export function primeTierOf(
++  itemName: string,
++  mustHave: ReadonlySet<string> = new Set(),
++): PrimeTier {
+   if (mustHave.has(itemName)) return "must";
+   const raw = tierTable[itemName];
+   return raw === "S" || raw === "A" || raw === "B" ? raw : "?";
+@@ -86,6 +89,10 @@ export interface SetTarget {
+   parts: PartPlan[];
+ }
+ 
++function isResourceComponent(component: ComponentInfo): boolean {
++  return /^orokin cell$/i.test(component.name.trim());
++}
++
+ export function hydrateAdvisorComponents(
+   components: readonly ComponentInfo[],
+   building: ReadonlySet<string>,
+@@ -163,14 +170,19 @@ export function buildRelicTargets(
+   items: readonly AdvisorItem[],
+   relicDb: RelicDatabase | null,
+   ownedCounts: OwnedCounts,
++  mustHave: ReadonlySet<string> = new Set(),
+ ): SetTarget[] {
+   if (!relicDb) return [];
+   const pools = buildOwnedRelicPools(relicDb, ownedCounts);
+   const targets: SetTarget[] = [];
+ 
+-  for (const item of items) {
+-    if (!item.isPrime || item.components.length === 0) continue;
+-    if (item.status === "mastered" || item.owned || item.currentlyOwned) continue;
++  for (const source of items) {
++    if (!source.isPrime) continue;
++    // Orokin Cells are a resource every Warframe asks for, not a part to farm.
++    const components = source.components.filter((component) => !isResourceComponent(component));
++    if (components.length === 0) continue;
++    if (source.status === "mastered" || source.owned || source.currentlyOwned) continue;
++    const item: AdvisorItem = { ...source, components };
+ 
+     const missing = missingMasteryComponents(item.components);
+     if (missing.length === 0) continue;
+@@ -190,7 +202,7 @@ export function buildRelicTargets(
+     if (coveredParts === 0) continue;
+ 
+     const partsMissing = missing.reduce((sum, entry) => sum + entry.count, 0);
+-    const tier = primeTierOf(item.name);
++    const tier = primeTierOf(item.name, mustHave);
+     const coverage = coveredParts / parts.length;
+     const completion = calculateOwnedRelicCompletion(item, pools);
+ 
+@@ -198,7 +210,10 @@ export function buildRelicTargets(
+       item,
+       tier,
+       score: TIER_WEIGHT[tier] * easeWeight(partsMissing) * (0.4 + 0.6 * coverage),
+-      partsTotal: item.components.length,
++      partsTotal: components.reduce(
++        (sum, component) => sum + Math.max(1, component.itemCount || 1),
++        0,
++      ),
+       partsMissing,
+       uncoveredParts: parts.length - coveredParts,
+       completionChance: completion?.probability ?? null,
+diff --git a/src/stores/relicAdvisor.ts b/src/stores/relicAdvisor.ts
+new file mode 100644
+index 0000000..6ff7256
+--- /dev/null
++++ b/src/stores/relicAdvisor.ts
+@@ -0,0 +1,21 @@
++import { derived, type Readable } from "svelte/store";
++
++import { persistedStringList } from "../lib/persistence.js";
++
++// Far above the number of Prime sets in the game; only here to bound a corrupt value.
++const MAX_MUST_HAVES = 1000;
++
++const mustHaveList = persistedStringList("relics.advisor.mustHave", MAX_MUST_HAVES);
++
++/** Prime set names the player starred as must-have in the relic advisor. */
++export const relicMustHaves: Readable<ReadonlySet<string>> = derived(
++  mustHaveList,
++  (list) => new Set(list),
++);
++
++export function toggleRelicMustHave(itemName: string): void {
++  if (!itemName) return;
++  mustHaveList.update((list) =>
++    list.includes(itemName) ? list.filter((name) => name !== itemName) : [...list, itemName],
++  );
++}
+diff --git a/src/views/RelicsView.svelte b/src/views/RelicsView.svelte
+index a81f263..b5094b0 100644
+--- a/src/views/RelicsView.svelte
++++ b/src/views/RelicsView.svelte
+@@ -61,6 +61,7 @@
+   import LayoutGrid from "../components/layout/LayoutGrid.svelte";
+   import RelicCompactCard from "../components/relics/RelicCompactCard.svelte";
+   import RelicSurplusPanel from "../components/relics/RelicSurplusPanel.svelte";
++  import { relicMustHaves } from "../stores/relicAdvisor.js";
+   import RelicTargetsPanel from "../components/relics/RelicTargetsPanel.svelte";
+   import { buildPartState } from "../lib/craftingTree.js";
+   import {
+@@ -454,7 +455,9 @@
+         )
+       : [];
+   $: relicTargets =
+-    relicMode === "targets" ? buildRelicTargets(advisorItems, $relicDb, $relicOwnedCounts) : [];
++    relicMode === "targets"
++      ? buildRelicTargets(advisorItems, $relicDb, $relicOwnedCounts, $relicMustHaves)
++      : [];
+   $: surplusRelics =
+     relicMode === "surplus"
+       ? buildSurplusRelics($relicDb, $relicOwnedCounts, needContext, surplusFormaCounts)
+diff --git a/tests/renderer/lib/relic/relicAdvisor.test.ts b/tests/renderer/lib/relic/relicAdvisor.test.ts
+index 22cc1d3..06a3640 100644
+--- a/tests/renderer/lib/relic/relicAdvisor.test.ts
++++ b/tests/renderer/lib/relic/relicAdvisor.test.ts
+@@ -82,7 +82,8 @@ const NOISE = ["Forma Blueprint", "Filler A", "Filler B", "Filler C", "Filler D"
+ 
+ describe("primeTierOf", () => {
+   it("ranks must-haves above S and defaults to unrated", () => {
+-    expect(primeTierOf("Saryn Prime")).toBe("must");
++    expect(primeTierOf("Saryn Prime")).toBe("S");
++    expect(primeTierOf("Saryn Prime", new Set(["Saryn Prime"]))).toBe("must");
+     expect(primeTierOf("Rhino Prime")).toBe("A");
+     expect(primeTierOf("Nobody Prime")).toBe("?");
+   });
+@@ -161,6 +162,29 @@ describe("buildRelicTargets", () => {
+     expect(option.openChance).toBe(6);
+   });
+ 
++  it("ignores Orokin Cells and counts every copy a weapon part needs", () => {
++    const kamas = setItem("Dual Kamas Prime", [
++      part("Dual Kamas Prime Blueprint"),
++      part("Dual Kamas Prime Blade", { itemCount: 2 }),
++      part("Dual Kamas Prime Handle"),
++      part("Orokin Cell"),
++    ]);
++    const kamasDb: RelicDatabase = {
++      groups: { K: group("K", ["Dual Kamas Prime Blade", ...NOISE]) },
++      byUniqueName: {},
++    };
++    const [target] = buildRelicTargets([kamas], kamasDb, { K: owned("K") });
++    expect(target.partsTotal).toBe(4);
++    expect(target.partsMissing).toBe(4);
++    expect(target.parts.map((p) => p.component.name)).not.toContain("Orokin Cell");
++  });
++
++  it("promotes a starred set to must-have", () => {
++    const rhino = setItem("Rhino Prime", [part("Rhino Prime Chassis Blueprint")]);
++    const [target] = buildRelicTargets([rhino], db, { L1: owned("L1") }, new Set(["Rhino Prime"]));
++    expect(target.tier).toBe("must");
++  });
++
+   it("leaves finished and mastered sets out", () => {
+     const done = setItem("Rhino Prime", [part("Rhino Prime Chassis Blueprint", { owned: true })]);
+     const mastered = {

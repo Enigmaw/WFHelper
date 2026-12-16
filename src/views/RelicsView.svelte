@@ -61,6 +61,7 @@
   import LayoutGrid from "../components/layout/LayoutGrid.svelte";
   import RelicCompactCard from "../components/relics/RelicCompactCard.svelte";
   import RelicSurplusPanel from "../components/relics/RelicSurplusPanel.svelte";
+  import { relicMustHaves } from "../stores/relicAdvisor.js";
   import RelicTargetsPanel from "../components/relics/RelicTargetsPanel.svelte";
   import { buildPartState } from "../lib/craftingTree.js";
   import {
@@ -454,7 +455,9 @@
         )
       : [];
   $: relicTargets =
-    relicMode === "targets" ? buildRelicTargets(advisorItems, $relicDb, $relicOwnedCounts) : [];
+    relicMode === "targets"
+      ? buildRelicTargets(advisorItems, $relicDb, $relicOwnedCounts, $relicMustHaves)
+      : [];
   $: surplusRelics =
     relicMode === "surplus"
       ? buildSurplusRelics($relicDb, $relicOwnedCounts, needContext, surplusFormaCounts)

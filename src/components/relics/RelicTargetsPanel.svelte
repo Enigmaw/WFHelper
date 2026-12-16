@@ -1,6 +1,10 @@
 <script lang="ts">
   import { tr } from "../../lib/i18n.js";
   import { itemLabel } from "../../lib/itemLabel.js";
+  import { fissureTierClass, RELIC_ICON_PATHS } from "../../lib/relic.js";
+  import { relicMustHaves, toggleRelicMustHave } from "../../stores/relicAdvisor.js";
+  import { showVaultedBadges } from "../../stores/preferences.js";
+  import ItemImage from "../ItemImage.svelte";
   import {
     primeTierRank,
     type PartPlan,
@@ -27,13 +31,6 @@
     B: "relics.advisor.tier.b",
     "?": "rivens.grade.unrated",
   } as const;
-  const TIER_CLASS: Record<PrimeTier, string> = {
-    must: "bg-accent-blue/25 text-text-primary",
-    S: "bg-success/20 text-text-primary",
-    A: "bg-info/20 text-text-primary",
-    B: "bg-surface-hover text-text-secondary",
-    "?": "bg-surface-hover text-text-muted",
-  };
   const QUALITY_KEY: Record<
     RelicQuality,
     | "relics.quality.intact"
@@ -54,6 +51,11 @@
         (!nearOnly || target.partsMissing <= 2),
     ),
   );
+
+  function relicIcon(group: RelicGroup): string {
+    const key = fissureTierClass(group.tier);
+    return group.imageUrl || RELIC_ICON_PATHS[key] || RELIC_ICON_PATHS.default;
+  }
 
   function partLabel(part: PartPlan): string {
     return part.component.displayName ?? part.component.name;
@@ -90,22 +92,41 @@
   <div class="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,26rem),1fr))]">
     {#each shown as target (target.item.name)}
       <article class="rounded border border-border-subtle p-3" data-relic-target={target.item.name}>
-        <header class="mb-2 flex flex-wrap items-center gap-2">
-          <h3 class="m-0 text-base font-semibold text-text-primary">
-            {itemLabel(target.item)}
-          </h3>
-          <span class="rounded px-1.5 py-0.5 text-xs font-semibold {TIER_CLASS[target.tier]}">
+        <header class="mb-2 flex items-center gap-3">
+          <span class="relative flex h-14 w-14 shrink-0 items-center justify-center">
+            <ItemImage
+              src={target.item.imageUrl}
+              alt={itemLabel(target.item)}
+              auditKey={target.item.name}
+            />
+            {#if $showVaultedBadges && target.item.vaulted}
+              <span class="vault-badge" title={$tr("common.vaulted")}>V</span>
+            {/if}
+          </span>
+          <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span class="item-name">{itemLabel(target.item)}</span>
+            <span class="item-type tabular-nums">
+              {$tr("relics.advisor.partsMissing", {
+                missing: target.partsMissing,
+                total: target.partsTotal,
+              })}
+            </span>
+          </span>
+          <span class="advisor-tier advisor-tier-{target.tier === '?' ? 'none' : target.tier}">
             {$tr(TIER_KEY[target.tier])}
           </span>
-          {#if target.item.vaulted}
-            <span class="text-xs text-text-muted">{$tr("common.vaulted")}</span>
-          {/if}
-          <span class="ml-auto text-xs text-text-secondary tabular-nums">
-            {$tr("relics.advisor.partsMissing", {
-              missing: target.partsMissing,
-              total: target.partsTotal,
-            })}
-          </span>
+          <button
+            type="button"
+            class="advisor-star"
+            class:active={$relicMustHaves.has(target.item.name)}
+            aria-pressed={$relicMustHaves.has(target.item.name)}
+            title={$tr(
+              $relicMustHaves.has(target.item.name)
+                ? "relics.advisor.mustHave.remove"
+                : "relics.advisor.mustHave.add",
+            )}
+            onclick={() => toggleRelicMustHave(target.item.name)}>★</button
+          >
         </header>
 
         {#if target.completionChance != null}
@@ -130,11 +151,16 @@
                     <li class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                       <button
                         type="button"
-                        class="btn-secondary btn-sm"
+                        class="advisor-relic"
                         onclick={() => openRelic(option.group)}
                       >
-                        {option.group.tier}
-                        {option.group.code}
+                        <img
+                          src={relicIcon(option.group)}
+                          alt=""
+                          class="h-6 w-6 object-contain"
+                          loading="lazy"
+                        />
+                        {option.group.name}
                       </button>
                       <span class="text-text-secondary tabular-nums">
                         {$tr("relics.advisor.openNow", {
@@ -151,9 +177,13 @@
                           })}
                         </span>
                       {/if}
-                      {#if option.group.vaulted}
-                        <span class="text-text-muted">{$tr("common.vaulted")}</span>
-                      {/if}
+                      <span
+                        class="vault-badge vault-badge--inline"
+                        class:vault-badge--open={!option.group.vaulted}
+                        title={option.group.vaulted
+                          ? $tr("common.vaulted")
+                          : $tr("common.unvaulted")}>{option.group.vaulted ? "V" : "U"}</span
+                      >
                     </li>
                   {/each}
                 </ul>
@@ -165,3 +195,66 @@
     {/each}
   </div>
 {/if}
+
+<style>
+  .advisor-tier {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.08rem 0.32rem;
+    font-family: var(--font-display);
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.2;
+    color: var(--text-secondary);
+  }
+  .advisor-tier-must {
+    border-color: color-mix(in oklab, var(--accent) 55%, transparent);
+    background: color-mix(in oklab, var(--accent) 20%, transparent);
+    color: var(--text-primary);
+  }
+  .advisor-tier-S {
+    border-color: color-mix(in oklab, var(--success) 45%, transparent);
+    background: color-mix(in oklab, var(--success) 15%, transparent);
+    color: color-mix(in oklab, var(--success) 85%, white);
+  }
+  .advisor-tier-A {
+    border-color: color-mix(in oklab, var(--info) 44%, transparent);
+    background: color-mix(in oklab, var(--info) 14%, transparent);
+    color: color-mix(in oklab, var(--info) 84%, white);
+  }
+  .advisor-tier-B,
+  .advisor-tier-none {
+    color: var(--text-muted);
+  }
+  .advisor-star {
+    border: 0;
+    background: transparent;
+    padding: 0 0.2rem;
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    color: var(--text-muted);
+  }
+  .advisor-star:hover,
+  .advisor-star.active {
+    color: var(--accent);
+  }
+  .advisor-relic {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+    font-family: var(--font-display);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .advisor-relic:hover {
+    text-decoration: underline;
+  }
+</style>

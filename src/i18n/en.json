@@ -2772,5 +2772,7 @@
   "relics.surplus.reason.owned": "Already owned",
   "relics.surplus.reason.building": "In the foundry",
   "relics.surplus.reason.held": "Part or blueprint held",
-  "relics.surplus.reason.covered": "No build asks for it"
+  "relics.surplus.reason.covered": "No build asks for it",
+  "relics.advisor.mustHave.add": "Mark as must-have",
+  "relics.advisor.mustHave.remove": "Remove must-have"
 }

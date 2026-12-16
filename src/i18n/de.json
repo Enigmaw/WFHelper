@@ -2752,5 +2752,7 @@
   "relics.surplus.reason.owned": "Bereits im Besitz",
   "relics.surplus.reason.building": "In der Schmiede",
   "relics.surplus.reason.held": "Teil oder Bauplan vorhanden",
-  "relics.surplus.reason.covered": "Kein Bau braucht es"
+  "relics.surplus.reason.covered": "Kein Bau braucht es",
+  "relics.advisor.mustHave.add": "Als Pflicht markieren",
+  "relics.advisor.mustHave.remove": "Pflicht-Markierung entfernen"
 }
