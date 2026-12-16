@@ -2754,5 +2754,8 @@
   "relics.surplus.reason.held": "已有部件或蓝图",
   "relics.surplus.reason.covered": "没有制作需要它",
   "relics.advisor.mustHave.add": "标记为必备",
-  "relics.advisor.mustHave.remove": "取消必备标记"
+  "relics.advisor.mustHave.remove": "取消必备标记",
+  "relics.advisor.part.owned": "已有部件",
+  "relics.advisor.part.building": "铸造中",
+  "relics.advisor.advanceableOnly": "隐藏没有可开遗物的套装"
 }

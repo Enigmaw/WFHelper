@@ -1,0 +1,323 @@
+diff --git a/src/components/relics/RelicTargetsPanel.svelte b/src/components/relics/RelicTargetsPanel.svelte
+index 282138a..448590f 100644
+--- a/src/components/relics/RelicTargetsPanel.svelte
++++ b/src/components/relics/RelicTargetsPanel.svelte
+@@ -1,5 +1,6 @@
+ <script lang="ts">
+   import { tr } from "../../lib/i18n.js";
++  import { matchesSearch } from "../../lib/filters.js";
+   import { itemLabel } from "../../lib/itemLabel.js";
+   import { fissureTierClass, RELIC_ICON_PATHS } from "../../lib/relic.js";
+   import { relicMustHaves, toggleRelicMustHave } from "../../stores/relicAdvisor.js";
+@@ -8,6 +9,7 @@
+   import {
+     primeTierRank,
+     type PartPlan,
++    type PartPlanState,
+     type PrimeTier,
+     type SetTarget,
+   } from "../../lib/relic/relicAdvisor.js";
+@@ -23,6 +25,15 @@
+ 
+   let minTier = $state<PrimeTier>("?");
+   let nearOnly = $state(false);
++  let search = $state("");
++  let category = $state("all");
++  let advanceableOnly = $state(false);
++
++  const PART_STATE_KEY: Record<Exclude<PartPlanState, "missing">, string> = {
++    owned: "relics.advisor.part.owned",
++    blueprint: "common.blueprintOwnedNotBuilt",
++    building: "relics.advisor.part.building",
++  };
+ 
+   const TIER_KEY = {
+     must: "relics.advisor.tier.must",
+@@ -44,11 +55,16 @@
+     radiant: "relics.quality.radiant",
+   };
+ 
++  const categories = $derived([...new Set(targets.map((target) => target.item.category))].sort());
++
+   const shown = $derived(
+     targets.filter(
+       (target) =>
+         primeTierRank(target.tier) <= primeTierRank(minTier) &&
+-        (!nearOnly || target.partsMissing <= 2),
++        (!nearOnly || target.partsMissing <= 2) &&
++        (!advanceableOnly || target.hasRelics) &&
++        (category === "all" || target.item.category === category) &&
++        matchesSearch(target.item, search),
+     ),
+   );
+ 
+@@ -67,6 +83,24 @@
+ </script>
+ 
+ <div class="mb-3 flex flex-wrap items-center gap-3">
++  <input
++    class="min-w-0 w-full rounded border border-border bg-bg-surface px-3 py-2 text-sm text-text-primary outline-none focus:border-accent sm:w-64"
++    type="search"
++    bind:value={search}
++    placeholder={$tr("common.searchPlaceholder")}
++    aria-label={$tr("common.searchPlaceholder")}
++    data-search-focus
++    data-relic-advisor-search
++  />
++  <label class="shared-filter-sort">
++    <span>{$tr("common.category")}</span>
++    <select class="shared-filter-select" bind:value={category}>
++      <option value="all">{$tr("common.all")}</option>
++      {#each categories as cat (cat)}
++        <option value={cat}>{cat}</option>
++      {/each}
++    </select>
++  </label>
+   <label class="shared-filter-sort">
+     <span>{$tr("relics.advisor.minTier")}</span>
+     <select class="shared-filter-select" bind:value={minTier}>
+@@ -77,6 +111,10 @@
+       <option value="?">{$tr("common.all")}</option>
+     </select>
+   </label>
++  <label class="flex items-center gap-2 text-sm text-text-secondary">
++    <input type="checkbox" bind:checked={advanceableOnly} />
++    {$tr("relics.advisor.advanceableOnly")}
++  </label>
+   <label class="flex items-center gap-2 text-sm text-text-secondary">
+     <input type="checkbox" bind:checked={nearOnly} />
+     {$tr("relics.advisor.nearOnly")}
+@@ -98,6 +136,7 @@
+               src={target.item.imageUrl}
+               alt={itemLabel(target.item)}
+               auditKey={target.item.name}
++              cls="max-h-14 max-w-14 object-contain"
+             />
+             {#if $showVaultedBadges && target.item.vaulted}
+               <span class="vault-badge" title={$tr("common.vaulted")}>V</span>
+@@ -140,10 +179,19 @@
+         <ul class="m-0 flex list-none flex-col gap-2 p-0">
+           {#each target.parts as part (part.component.uniqueName ?? part.component.name)}
+             <li class="text-sm">
+-              <div class="font-medium text-text-body">
+-                {partLabel(part)}{part.missing > 1 ? ` ×${part.missing}` : ""}
++              <div class="flex flex-wrap items-center gap-2 font-medium text-text-body">
++                <span class:text-text-muted={part.state !== "missing"}>
++                  {partLabel(part)}{part.missing > 1 ? ` ×${part.missing}` : ""}
++                </span>
++                {#if part.state !== "missing"}
++                  <span class="advisor-part-state advisor-part-state-{part.state}">
++                    {$tr(PART_STATE_KEY[part.state] as never)}
++                  </span>
++                {/if}
+               </div>
+-              {#if part.options.length === 0}
++              {#if part.state !== "missing"}
++                <!-- covered: nothing to open -->
++              {:else if part.options.length === 0}
+                 <div class="text-xs text-text-muted">{$tr("relics.advisor.noRelic")}</div>
+               {:else}
+                 <ul class="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+@@ -197,6 +245,24 @@
+ {/if}
+ 
+ <style>
++  .advisor-part-state {
++    border: 1px solid color-mix(in oklab, var(--success) 40%, transparent);
++    border-radius: var(--radius-sm);
++    background: color-mix(in oklab, var(--success) 13%, transparent);
++    color: color-mix(in oklab, var(--success) 85%, white);
++    padding: 0.05rem 0.32rem;
++    font-family: var(--font-display);
++    font-size: 0.62rem;
++    font-weight: 700;
++    letter-spacing: 0.04em;
++    text-transform: uppercase;
++    line-height: 1.2;
++  }
++  .advisor-part-state-blueprint {
++    border-color: color-mix(in oklab, var(--info) 44%, transparent);
++    background: color-mix(in oklab, var(--info) 14%, transparent);
++    color: color-mix(in oklab, var(--info) 84%, white);
++  }
+   .advisor-tier {
+     border: 1px solid var(--border-subtle);
+     border-radius: var(--radius-sm);
+diff --git a/src/i18n/de.json b/src/i18n/de.json
+index 0a5ed8a..b002d28 100644
+--- a/src/i18n/de.json
++++ b/src/i18n/de.json
+@@ -2754,5 +2754,8 @@
+   "relics.surplus.reason.held": "Teil oder Bauplan vorhanden",
+   "relics.surplus.reason.covered": "Kein Bau braucht es",
+   "relics.advisor.mustHave.add": "Als Pflicht markieren",
+-  "relics.advisor.mustHave.remove": "Pflicht-Markierung entfernen"
++  "relics.advisor.mustHave.remove": "Pflicht-Markierung entfernen",
++  "relics.advisor.part.owned": "Teil vorhanden",
++  "relics.advisor.part.building": "In der Schmiede",
++  "relics.advisor.advanceableOnly": "Sets ohne passendes Relikt ausblenden"
+ }
+diff --git a/src/i18n/en.json b/src/i18n/en.json
+index 0b8e8ab..c1041c5 100644
+--- a/src/i18n/en.json
++++ b/src/i18n/en.json
+@@ -2774,5 +2774,8 @@
+   "relics.surplus.reason.held": "Part or blueprint held",
+   "relics.surplus.reason.covered": "No build asks for it",
+   "relics.advisor.mustHave.add": "Mark as must-have",
+-  "relics.advisor.mustHave.remove": "Remove must-have"
++  "relics.advisor.mustHave.remove": "Remove must-have",
++  "relics.advisor.part.owned": "Part owned",
++  "relics.advisor.part.building": "In foundry",
++  "relics.advisor.advanceableOnly": "Hide sets with no relic to open"
+ }
+diff --git a/src/i18n/zh.json b/src/i18n/zh.json
+index 489e09b..93d0a59 100644
+--- a/src/i18n/zh.json
++++ b/src/i18n/zh.json
+@@ -2754,5 +2754,8 @@
+   "relics.surplus.reason.held": "已有部件或蓝图",
+   "relics.surplus.reason.covered": "没有制作需要它",
+   "relics.advisor.mustHave.add": "标记为必备",
+-  "relics.advisor.mustHave.remove": "取消必备标记"
++  "relics.advisor.mustHave.remove": "取消必备标记",
++  "relics.advisor.part.owned": "已有部件",
++  "relics.advisor.part.building": "铸造中",
++  "relics.advisor.advanceableOnly": "隐藏没有可开遗物的套装"
+ }
+diff --git a/src/lib/relic/relicAdvisor.ts b/src/lib/relic/relicAdvisor.ts
+index f956d34..b509853 100644
+--- a/src/lib/relic/relicAdvisor.ts
++++ b/src/lib/relic/relicAdvisor.ts
+@@ -69,10 +69,15 @@ interface RelicOption {
+   refine: { to: RelicQuality; traces: number; gain: number } | null;
+ }
+ 
++/** Where a part stands: still to find, or already covered one way or another. */
++export type PartPlanState = "missing" | "building" | "blueprint" | "owned";
++
+ export interface PartPlan {
+   component: ComponentInfo;
+-  /** Copies still to find. */
++  state: PartPlanState;
++  /** Copies still to find; 0 once the part is covered. */
+   missing: number;
++  /** Relics to open for it; empty for a part that is already covered. */
+   options: RelicOption[];
+ }
+ 
+@@ -84,6 +89,8 @@ export interface SetTarget {
+   partsMissing: number;
+   /** Missing parts with no owned relic to open for them. */
+   uncoveredParts: number;
++  /** At least one missing part has an owned relic to open. */
++  hasRelics: boolean;
+   /** Chance the owned relics finish the set, one open each. */
+   completionChance: number | null;
+   parts: PartPlan[];
+@@ -187,24 +194,40 @@ export function buildRelicTargets(
+     const missing = missingMasteryComponents(item.components);
+     if (missing.length === 0) continue;
+ 
++    const missingBy = new Map(missing.map((entry) => [entry.component, entry.count]));
+     const matchers = missing.map((entry) => componentMatcher(item, entry.component));
+-    const parts: PartPlan[] = missing.map((entry, index) => ({
+-      component: entry.component,
+-      missing: entry.count,
+-      options: planOptions(
+-        relicDb,
+-        ownedCounts,
+-        (reward) => matchingComponentIndex(reward, matchers) === index,
+-      ),
+-    }));
++    const parts: PartPlan[] = item.components.map((component) => {
++      const count = missingBy.get(component) ?? 0;
++      if (count === 0) {
++        const state: PartPlanState = component.blueprintHeld
++          ? "blueprint"
++          : component.building
++            ? "building"
++            : "owned";
++        return { component, state, missing: 0, options: [] };
++      }
++      const index = missing.findIndex((entry) => entry.component === component);
++      return {
++        component,
++        state: "missing",
++        missing: count,
++        options: planOptions(
++          relicDb,
++          ownedCounts,
++          (reward) => matchingComponentIndex(reward, matchers) === index,
++        ),
++      };
++    });
++    // Parts still to find come first, covered ones close the list.
++    parts.sort((a, b) => Number(b.missing > 0) - Number(a.missing > 0));
+ 
+-    const coveredParts = parts.filter((part) => part.options.length > 0).length;
+-    if (coveredParts === 0) continue;
++    const missingParts = parts.filter((part) => part.missing > 0);
++    const coveredParts = missingParts.filter((part) => part.options.length > 0).length;
+ 
+     const partsMissing = missing.reduce((sum, entry) => sum + entry.count, 0);
+     const tier = primeTierOf(item.name, mustHave);
+-    const coverage = coveredParts / parts.length;
+-    const completion = calculateOwnedRelicCompletion(item, pools);
++    const coverage = coveredParts / missingParts.length;
++    const completion = coveredParts > 0 ? calculateOwnedRelicCompletion(item, pools) : null;
+ 
+     targets.push({
+       item,
+@@ -215,14 +238,17 @@ export function buildRelicTargets(
+         0,
+       ),
+       partsMissing,
+-      uncoveredParts: parts.length - coveredParts,
++      uncoveredParts: missingParts.length - coveredParts,
++      hasRelics: coveredParts > 0,
+       completionChance: completion?.probability ?? null,
+       parts,
+     });
+   }
+ 
++  // Sets with nothing to open stay listed, but below every set that can advance.
+   return targets.sort(
+     (a, b) =>
++      Number(b.hasRelics) - Number(a.hasRelics) ||
+       b.score - a.score ||
+       a.partsMissing - b.partsMissing ||
+       a.item.name.localeCompare(b.item.name),
+diff --git a/tests/renderer/lib/relic/relicAdvisor.test.ts b/tests/renderer/lib/relic/relicAdvisor.test.ts
+index 06a3640..86b31b7 100644
+--- a/tests/renderer/lib/relic/relicAdvisor.test.ts
++++ b/tests/renderer/lib/relic/relicAdvisor.test.ts
+@@ -106,7 +106,7 @@ describe("buildRelicTargets", () => {
+     [quality]: 2,
+   });
+ 
+-  it("ranks a nearly done A set above a far B set and skips sets with no owned relic", () => {
++  it("ranks a nearly done A set above a far B set and lists sets with no owned relic last", () => {
+     const rhino = setItem("Rhino Prime", [
+       part("Rhino Prime Chassis Blueprint"),
+       part("Rhino Prime Systems Blueprint"),
+@@ -126,7 +126,18 @@ describe("buildRelicTargets", () => {
+       L3: owned("L3"),
+     });
+ 
+-    expect(targets.map((t) => t.item.name)).toEqual(["Rhino Prime", "Zephyr Prime"]);
++    expect(targets.map((t) => t.item.name)).toEqual([
++      "Rhino Prime",
++      "Zephyr Prime",
++      "Excalibur Prime",
++    ]);
++    expect(targets[2].hasRelics).toBe(false);
++    // The part already held stays listed, marked as owned, after the missing ones.
++    expect(targets[0].parts.map((p) => [p.component.name, p.state])).toEqual([
++      ["Rhino Prime Chassis Blueprint", "missing"],
++      ["Rhino Prime Systems Blueprint", "missing"],
++      ["Rhino Prime Neuroptics Blueprint", "owned"],
++    ]);
+     expect(targets[0].tier).toBe("A");
+     expect(targets[0].partsMissing).toBe(2);
+     expect(targets[1].uncoveredParts).toBe(3);

@@ -2774,5 +2774,8 @@
   "relics.surplus.reason.held": "Part or blueprint held",
   "relics.surplus.reason.covered": "No build asks for it",
   "relics.advisor.mustHave.add": "Mark as must-have",
-  "relics.advisor.mustHave.remove": "Remove must-have"
+  "relics.advisor.mustHave.remove": "Remove must-have",
+  "relics.advisor.part.owned": "Part owned",
+  "relics.advisor.part.building": "In foundry",
+  "relics.advisor.advanceableOnly": "Hide sets with no relic to open"
 }

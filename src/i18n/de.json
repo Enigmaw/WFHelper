@@ -2754,5 +2754,8 @@
   "relics.surplus.reason.held": "Teil oder Bauplan vorhanden",
   "relics.surplus.reason.covered": "Kein Bau braucht es",
   "relics.advisor.mustHave.add": "Als Pflicht markieren",
-  "relics.advisor.mustHave.remove": "Pflicht-Markierung entfernen"
+  "relics.advisor.mustHave.remove": "Pflicht-Markierung entfernen",
+  "relics.advisor.part.owned": "Teil vorhanden",
+  "relics.advisor.part.building": "In der Schmiede",
+  "relics.advisor.advanceableOnly": "Sets ohne passendes Relikt ausblenden"
 }

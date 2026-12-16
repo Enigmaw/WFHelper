@@ -106,7 +106,7 @@ describe("buildRelicTargets", () => {
     [quality]: 2,
   });
 
-  it("ranks a nearly done A set above a far B set and skips sets with no owned relic", () => {
+  it("ranks a nearly done A set above a far B set and lists sets with no owned relic last", () => {
     const rhino = setItem("Rhino Prime", [
       part("Rhino Prime Chassis Blueprint"),
       part("Rhino Prime Systems Blueprint"),
@@ -126,7 +126,18 @@ describe("buildRelicTargets", () => {
       L3: owned("L3"),
     });
 
-    expect(targets.map((t) => t.item.name)).toEqual(["Rhino Prime", "Zephyr Prime"]);
+    expect(targets.map((t) => t.item.name)).toEqual([
+      "Rhino Prime",
+      "Zephyr Prime",
+      "Excalibur Prime",
+    ]);
+    expect(targets[2].hasRelics).toBe(false);
+    // The part already held stays listed, marked as owned, after the missing ones.
+    expect(targets[0].parts.map((p) => [p.component.name, p.state])).toEqual([
+      ["Rhino Prime Chassis Blueprint", "missing"],
+      ["Rhino Prime Systems Blueprint", "missing"],
+      ["Rhino Prime Neuroptics Blueprint", "owned"],
+    ]);
     expect(targets[0].tier).toBe("A");
     expect(targets[0].partsMissing).toBe(2);
     expect(targets[1].uncoveredParts).toBe(3);
