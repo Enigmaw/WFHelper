@@ -72,6 +72,16 @@ describe("stale Cloudflare clearance recovery", () => {
     expect(state.requests[1]["User-Agent"]).toBe("UA-new");
   });
 
+  it("sends the honest UA, not the browser clearance, on the riven auction search", async () => {
+    __test__.setClearanceForTest("cf_clearance=held", "Mozilla/5.0 browser");
+    state.scripted.push({ status: 200, body: '{"payload":{"auctions":[]}}' });
+
+    await request("GET", "/auctions/search?type=riven&weapon_url_name=soma&sort_by=price_asc");
+
+    expect(state.requests[0]["User-Agent"]).toMatch(/^WFHelper\//);
+    expect(state.requests[0]["Cookie"] ?? "").not.toContain("cf_clearance");
+  });
+
   it("solves at most once per cooldown window", async () => {
     __test__.setClearanceForTest("cf_clearance=stale", "UA-old");
     const solver = freshSolver();

@@ -99,6 +99,22 @@ function _browserUa(): string {
   return `Mozilla/5.0 (${os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome ?? "136.0.0.0"} Safari/537.36`;
 }
 
+// WFM answers the public riven auction search with HTTP 200 and an empty list
+// when the User-Agent looks like a browser (upstream issue #82). Electron's
+// default UA, and a clearance earned under a browser UA, both look like one.
+const AUCTION_SEARCH_PATH = /\/auctions\/search(?:\?|$)/;
+
+function _honestUserAgent(): string {
+  let version = "dev";
+  try {
+    const electron = require("electron") as typeof import("electron");
+    version = electron?.app?.getVersion?.() || version;
+  } catch {
+    // plain node (tests, scripts) - no electron runtime
+  }
+  return `WFHelper/${version} (+https://github.com/WFHelper/WFHelper)`;
+}
+
 type CsrfAttemptResult = "ok" | "challenge" | "no-token";
 
 async function _csrfAttempt(userAgent: string): Promise<CsrfAttemptResult> {
@@ -370,13 +386,18 @@ async function _request(
   }
   // Prevent retries from retaining stale auth.
   headers = { ...headers };
-  // Ride the earned clearance: the cookie only passes with the UA it was
-  // earned under, so both travel together on every request.
-  if (_clearanceUa) headers["User-Agent"] = _clearanceUa;
-  if (_clearanceCookie) {
-    headers["Cookie"] = headers["Cookie"]
-      ? `${headers["Cookie"]}; ${_clearanceCookie}`
-      : _clearanceCookie;
+  if (AUCTION_SEARCH_PATH.test(url)) {
+    // Needs the honest UA, and the clearance only passes with its browser UA.
+    headers["User-Agent"] = _honestUserAgent();
+  } else {
+    // Ride the earned clearance: the cookie only passes with the UA it was
+    // earned under, so both travel together on every request.
+    if (_clearanceUa) headers["User-Agent"] = _clearanceUa;
+    if (_clearanceCookie) {
+      headers["Cookie"] = headers["Cookie"]
+        ? `${headers["Cookie"]}; ${_clearanceCookie}`
+        : _clearanceCookie;
+    }
   }
   if (!net) return _nodeRequest(method, url, headers, body);
   try {
