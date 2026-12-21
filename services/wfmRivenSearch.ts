@@ -39,6 +39,8 @@ const MAX_CACHE_ENTRIES = 50;
 interface CacheEntry {
   listings: WfmRivenListing[];
   timestamp: number;
+  /** Listings that came from the price-ascending page, which leads the list. */
+  cheapestCount: number;
 }
 
 const _cache = new Map<string, CacheEntry>();
@@ -173,6 +175,32 @@ function classifySearchError(err: unknown): WfmRivenUnavailableDetail {
   return { reason: "failed" };
 }
 
+function searchCacheKey(
+  weaponSlug: string,
+  fullCoverage: boolean,
+  posStats: readonly string[],
+  negStats: readonly string[],
+): string {
+  return [
+    weaponSlug,
+    fullCoverage ? "full" : "quick",
+    ...[...posStats].sort(),
+    "|",
+    ...[...negStats].sort(),
+  ].join(",");
+}
+
+/** Every listing the quick search finds for a weapon, with how many of them are
+ *  the price-ascending page (a page near 500 means the market is bigger). */
+export async function searchWeaponMarket(
+  weaponSlug: string,
+): Promise<RivenSearchResult & { cheapestCount?: number }> {
+  const result = await searchSimilarRivens(weaponSlug, { limit: 2000 });
+  if (result.status !== "ok") return result;
+  const entry = _cache.get(searchCacheKey(weaponSlug, false, [], []));
+  return { ...result, cheapestCount: entry?.cheapestCount ?? result.listings.length };
+}}
+
 /** Split capped large result sets by polarity and sort direction for full coverage. */
 export async function searchSimilarRivens(
   weaponSlug: string,
@@ -191,13 +219,7 @@ export async function searchSimilarRivens(
   const fullCoverage = opts?.fullCoverage === true;
 
   // Coverage is part of the cache key so a quick result can't satisfy a full one.
-  const cacheKey = [
-    weaponSlug,
-    fullCoverage ? "full" : "quick",
-    ...posStats.sort(),
-    "|",
-    ...negStats.sort(),
-  ].join(",");
+  const cacheKey = searchCacheKey(weaponSlug, fullCoverage, posStats, negStats);
 
   // Check cache
   const cached = _cache.get(cacheKey);
@@ -255,7 +277,11 @@ export async function searchSimilarRivens(
     }
 
     // Cache the full result
-    _cache.set(cacheKey, { listings: allListings, timestamp: Date.now() });
+    _cache.set(cacheKey, {
+      listings: allListings,
+      timestamp: Date.now(),
+      cheapestCount: quickAuctions.length,
+    });
     pruneCache();
 
     log.info(`[WfmRivenSearch] Found ${allListings.length} auctions for "${weaponSlug}"`);

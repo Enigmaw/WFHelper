@@ -31,6 +31,7 @@ import * as rivenGrading from "../services/rivenGrading";
 import * as rivenDataSvc from "../services/rivenData";
 import * as rivenBestAttributes from "../services/rivenBestAttributes";
 import * as wfmRivenSearch from "../services/wfmRivenSearch";
+import { buildWeaponSummary, summarizeMarket } from "../services/rivenWeaponSummary";
 import * as warframeStatus from "../services/warframeStatus";
 import { withScope } from "../services/logger";
 import { hardenBrowserWindowNavigation } from "../services/windowSecurity";
@@ -53,6 +54,7 @@ import {
   RIVEN_GRADING_INITIAL,
   RIVEN_GRADING_ROLL,
   RIVEN_BEST_ATTRIBUTES,
+  RIVEN_WEAPON_SUMMARY,
   RIVEN_SIMILAR_LISTINGS,
   RIVEN_SIMILAR_UNAVAILABLE,
   RIVEN_SIMILAR_AUCTIONS,
@@ -457,15 +459,19 @@ function sendWeaponEnrichment(): void {
     if (weaponInfo) sendToRivenWindows(RIVEN_BEST_ATTRIBUTES, weaponInfo);
   });
 
-  const slug = rivenDataSvc.getRivenFamilySlug(_rivenWeaponName);
+  const weapon = _rivenWeaponName;
+  const disposition = rivenDataSvc.getWeaponDisposition(weapon);
+  // Disposition is local, so it shows at once; the market figures follow.
+  sendToRivenWindows(RIVEN_WEAPON_SUMMARY, buildWeaponSummary(weapon, disposition, null));
+
+  const slug = rivenDataSvc.getRivenFamilySlug(weapon);
   // A slow search (clearance re-solve) can settle after the session ended or another weapon was
   // applied; its answer then belongs to a panel that is no longer showing that weapon.
-  const startedWeapon = _rivenWeaponName;
   const startedSession = _rivenSessionToken;
   wfmRivenSearch
-    .searchSimilarRivens(slug, { limit: 2000 })
+    .searchWeaponMarket(slug)
     .then((result) => {
-      if (_rivenSessionToken !== startedSession || _rivenWeaponName !== startedWeapon) return;
+      if (_rivenSessionToken !== startedSession || _rivenWeaponName !== weapon) return;
       // The search logs why it is unavailable; the panel only needs to say so.
       if (result.status !== "ok") {
         sendToRivenWindows(RIVEN_SIMILAR_UNAVAILABLE, {
@@ -478,8 +484,11 @@ function sendWeaponEnrichment(): void {
       // The panel shows 30 and may hide bidding auctions, so it gets both views.
       // An empty pool is sent too: it is the real "no listings" answer and clears an earlier notice.
       const pool = wfmRivenSearch.similarListingPool(result.listings, SIMILAR_LISTING_COUNT);
-      sendToRivenWindows(RIVEN_SIMILAR_LISTINGS, gradeSimilarPool(pool, startedWeapon));
-    })
+      sendToRivenWindows(RIVEN_SIMILAR_LISTINGS, gradeSimilarPool(pool, weapon));
+      const market = summarizeMarket(result.listings, result.cheapestCount ?? result.listings.length);
+      if (market) {
+        sendToRivenWindows(RIVEN_WEAPON_SUMMARY, buildWeaponSummary(weapon, disposition, market));
+      }    })
     .catch((err) => {
       log.warn("[WfmRivenSearch] search failed:", String(err));
     });

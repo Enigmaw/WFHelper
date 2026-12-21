@@ -114,6 +114,7 @@ vi.mock("../../services/screenCapture", () => ({ captureScreenFast: vi.fn() }));
 vi.mock("../../services/rivenData", () => ({
   findWeaponInText: vi.fn(),
   getRivenFamilySlug: vi.fn(() => "akarius"),
+  getWeaponDisposition: vi.fn(() => null),
   getWeaponNameByUniqueName: (path: string) => state.weaponNames.get(path),
   isMeleeWeapon: vi.fn(() => false),
 }));
@@ -128,6 +129,7 @@ vi.mock("../../services/rivenBestAttributes", () => ({
 }));
 vi.mock("../../services/wfmRivenSearch", () => ({
   searchSimilarRivens: state.searchSimilar,
+  searchWeaponMarket: (slug: string) => state.searchSimilar(slug, { limit: 2000 }),
   similarListingPool: (listings: unknown[]) => listings,
 }));
 vi.mock("../../services/warframeStatus", () => ({

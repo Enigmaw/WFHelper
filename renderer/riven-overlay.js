@@ -17,6 +17,7 @@ let _pendingListings = null;
 /** WFM did not really answer the search: say so instead of showing an empty list. */
 let _similarUnavailable = false;
 let _similarUnavailableDetail = null;
+let _pendingWeaponSummary = null;
 let _showAuctions = true;
 
 // Every panel string is rebuilt from this state, so a language change needs no rescan.
@@ -311,6 +312,65 @@ function fillBestRow(row, names, side, labelKey) {
     chip.textContent = abbreviateStat(name);
     row.appendChild(chip);
   }
+}
+
+const WEAPON_VERDICT_KEYS = {
+  strong: "overlay.riven.weapon.verdict.strong",
+  decent: "overlay.riven.weapon.verdict.decent",
+  weak: "overlay.riven.weapon.verdict.weak",
+  transmute: "overlay.riven.weapon.verdict.transmute",
+  unknown: "overlay.riven.weapon.verdict.unknown",
+};
+
+/** Disposition dots, filled up to the weapon's 1-5 rating. */
+function dispositionDotsText(dots) {
+  return "\u25CF".repeat(dots) + "\u25CB".repeat(5 - dots);
+}
+
+function renderWeaponSummary(summary) {
+  _pendingWeaponSummary = summary;
+  const wrapper = el("weapon-summary");
+  if (!wrapper) return;
+  if (!summary || typeof summary !== "object") {
+    wrapper.classList.add("is-hidden");
+    return;
+  }
+
+  const verdictEl = el("weapon-verdict");
+  const verdict = WEAPON_VERDICT_KEYS[summary.verdict] ? summary.verdict : "unknown";
+  verdictEl.className = "weapon-verdict verdict-" + verdict;
+  verdictEl.textContent = t(WEAPON_VERDICT_KEYS[verdict]);
+
+  const dispoEl = el("weapon-dispo");
+  dispoEl.textContent =
+    typeof summary.dots === "number" && typeof summary.disposition === "number"
+      ? t("overlay.riven.weapon.disposition", {
+          dots: dispositionDotsText(summary.dots),
+          value: summary.disposition.toFixed(2),
+        })
+      : "";
+
+  const marketEl = el("weapon-market");
+  const market = summary.market;
+  if (!market) {
+    marketEl.textContent = t("overlay.riven.weapon.marketLoading");
+  } else {
+    const count = t(
+      market.capped ? "overlay.riven.weapon.listingsCapped" : "overlay.riven.weapon.listings",
+      { count: market.listings },
+    );
+    marketEl.textContent =
+      market.priced > 0
+        ? t("overlay.riven.weapon.market", {
+            median: market.median,
+            low: market.low,
+            high: market.high,
+            listings: count,
+          })
+        : count;
+  }
+  marketEl.title = t("overlay.riven.weapon.note");
+  wrapper.classList.remove("is-hidden");
 }
 
 function renderBestAttributes(attrs) {
@@ -639,6 +699,8 @@ function onSessionStart(weapon) {
   _pendingBestAttrs = null;
   _pendingListings = null;
   _similarUnavailable = false;
+  _pendingWeaponSummary = null;
+  el("weapon-summary").classList.add("is-hidden");
 
   el("weapon-name").textContent = weapon || "\u2014";
   setWeaponWarningVisible(false);
@@ -764,6 +826,8 @@ function onSessionEnd() {
   _pendingBestAttrs = null;
   _pendingListings = null;
   _similarUnavailable = false;
+  _pendingWeaponSummary = null;
+  el("weapon-summary").classList.add("is-hidden");
   el("overall-grade").classList.add("is-hidden");
   el("best-attributes").classList.add("is-hidden");
   el("similar-listings").classList.add("is-hidden");
@@ -780,6 +844,7 @@ function renderDynamicText() {
   renderScanningText();
   renderErrorBanner();
   renderInteractionHint();
+  if (_pendingWeaponSummary) renderWeaponSummary(_pendingWeaponSummary);
   // The banner replaces the stat list, so re-rendering stats would resurrect it.
   const banner = el("error-banner");
   if (banner && banner.classList.contains("visible")) return;
@@ -981,6 +1046,7 @@ document.addEventListener("DOMContentLoaded", () => {
   window.rivenOverlay.onBestAttributes((attrs) => renderBestAttributes(attrs));
   window.rivenOverlay.onSimilarListings((listings) => renderSimilarListings(listings));
   window.rivenOverlay.onSimilarUnavailable((detail) => renderSimilarUnavailable(detail));
+  window.rivenOverlay.onWeaponSummary((summary) => renderWeaponSummary(summary));
   window.rivenOverlay.onSimilarAuctions((shown) => setShowAuctions(shown));
 
   window.overlayI18n.onApply(renderDynamicText);
