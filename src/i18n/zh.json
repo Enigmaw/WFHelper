@@ -2756,6 +2756,16 @@
   "relics.advisor.mustHave.add": "标记为必备",
   "relics.advisor.mustHave.remove": "取消必备标记",
   "relics.advisor.part.owned": "已有部件",
-  "relics.advisor.part.building": "铸造中",
-  "relics.advisor.advanceableOnly": "隐藏没有可开遗物的套装"
+  "relics.advisor.advanceableOnly": "隐藏没有可开遗物的套装",
+  "overlay.riven.weapon.verdict.strong": "抢手武器",
+  "overlay.riven.weapon.verdict.decent": "价值尚可",
+  "overlay.riven.weapon.verdict.weak": "需求较低",
+  "overlay.riven.weapon.verdict.transmute": "适合嬗变",
+  "overlay.riven.weapon.verdict.unknown": "数据不足",
+  "overlay.riven.weapon.disposition": "倾向 {dots}（{value}）",
+  "overlay.riven.weapon.market": "常见 {median}p（低 {low}p，高 {high}p）· {listings}",
+  "overlay.riven.weapon.marketLoading": "正在加载市场价格...",
+  "overlay.riven.weapon.listings": "{count} 条挂单",
+  "overlay.riven.weapon.listingsCapped": "{count}+ 条挂单",
+  "overlay.riven.weapon.note": "warframe.market 上的一口价挂单价，并非成交价。"
 }

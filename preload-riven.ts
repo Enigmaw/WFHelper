@@ -18,6 +18,7 @@ import {
   RIVEN_GRADING_ROLL,
   RIVEN_BEST_ATTRIBUTES,
   RIVEN_SIMILAR_LISTINGS,
+  RIVEN_WEAPON_SUMMARY,
   RIVEN_SET_SIMILAR_AUCTIONS,
   RIVEN_SIMILAR_AUCTIONS,
   RIVEN_RESCAN_REQUEST,
@@ -80,6 +81,8 @@ contextBridge.exposeInMainWorld("rivenOverlay", {
     onRivenIpc(RIVEN_BEST_ATTRIBUTES, (_event: unknown, attrs: unknown) => cb(attrs)),
   onSimilarListings: (cb: (listings: unknown) => void) =>
     onRivenIpc(RIVEN_SIMILAR_LISTINGS, (_event: unknown, listings: unknown) => cb(listings)),
+  onWeaponSummary: (cb: (summary: unknown) => void) =>
+    onRivenIpc(RIVEN_WEAPON_SUMMARY, (_event: unknown, summary: unknown) => cb(summary)),
   onSimilarAuctions: (cb: (shown: boolean) => void) =>
     onRivenIpc(RIVEN_SIMILAR_AUCTIONS, (_event: unknown, shown: unknown) => cb(shown !== false)),
   getThemeVars: () => ipcRenderer.invoke(OVERLAY_GET_THEME_VARS),

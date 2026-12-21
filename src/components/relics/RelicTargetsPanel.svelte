@@ -32,7 +32,7 @@
   const PART_STATE_KEY: Record<Exclude<PartPlanState, "missing">, string> = {
     owned: "relics.advisor.part.owned",
     blueprint: "common.blueprintOwnedNotBuilt",
-    building: "relics.advisor.part.building",
+    building: "overlay.reward.inFoundry",
   };
 
   const TIER_KEY = {

@@ -31,6 +31,7 @@ import * as rivenGrading from "../services/rivenGrading";
 import * as rivenDataSvc from "../services/rivenData";
 import * as rivenBestAttributes from "../services/rivenBestAttributes";
 import * as wfmRivenSearch from "../services/wfmRivenSearch";
+import { buildWeaponSummary, summarizeMarket } from "../services/rivenWeaponSummary";
 import * as warframeStatus from "../services/warframeStatus";
 import { withScope } from "../services/logger";
 import { hardenBrowserWindowNavigation } from "../services/windowSecurity";
@@ -51,6 +52,7 @@ import {
   RIVEN_GRADING_INITIAL,
   RIVEN_GRADING_ROLL,
   RIVEN_BEST_ATTRIBUTES,
+  RIVEN_WEAPON_SUMMARY,
   RIVEN_SIMILAR_LISTINGS,
   RIVEN_SIMILAR_AUCTIONS,
   RIVEN_WEAPON_UPDATE,
@@ -421,13 +423,23 @@ function sendWeaponEnrichment(): void {
     if (weaponInfo) sendToRivenWindows(RIVEN_BEST_ATTRIBUTES, weaponInfo);
   });
 
-  const slug = rivenDataSvc.getRivenFamilySlug(_rivenWeaponName);
+  const weapon = _rivenWeaponName;
+  const disposition = rivenDataSvc.getWeaponDisposition(weapon);
+  // Disposition is local, so it shows at once; the market figures follow.
+  sendToRivenWindows(RIVEN_WEAPON_SUMMARY, buildWeaponSummary(weapon, disposition, null));
+
+  const slug = rivenDataSvc.getRivenFamilySlug(weapon);
   wfmRivenSearch
-    .searchSimilarRivens(slug, { limit: 2000 })
-    .then((listings) => {
+    .searchWeaponMarket(slug)
+    .then(({ listings, cheapestCount }) => {
+      if (_rivenWeaponName !== weapon) return;
       // The panel shows 30 and may hide bidding auctions, so it gets both views.
       const pool = wfmRivenSearch.similarListingPool(listings, SIMILAR_LISTING_COUNT);
       if (pool.length > 0) sendToRivenWindows(RIVEN_SIMILAR_LISTINGS, pool);
+      const market = summarizeMarket(listings, cheapestCount);
+      if (market) {
+        sendToRivenWindows(RIVEN_WEAPON_SUMMARY, buildWeaponSummary(weapon, disposition, market));
+      }
     })
     .catch((err) => {
       log.warn("[WfmRivenSearch] search failed:", String(err));

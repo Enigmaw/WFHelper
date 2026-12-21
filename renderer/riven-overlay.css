@@ -772,3 +772,53 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Weapon summary: is the riven worth keeping for this weapon */
+#weapon-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+#weapon-summary.is-hidden {
+  display: none;
+}
+
+#weapon-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.weapon-verdict {
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.weapon-verdict.verdict-strong {
+  color: var(--ok);
+}
+
+.weapon-verdict.verdict-decent {
+  color: var(--accent);
+}
+
+.weapon-verdict.verdict-weak {
+  color: var(--warn);
+}
+
+.weapon-verdict.verdict-transmute {
+  color: var(--bad);
+}
+
+.weapon-verdict.verdict-unknown,
+#weapon-dispo,
+#weapon-market {
+  color: var(--text-dim, rgba(255, 255, 255, 0.65));
+}

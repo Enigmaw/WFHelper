@@ -2776,6 +2776,16 @@
   "relics.advisor.mustHave.add": "Mark as must-have",
   "relics.advisor.mustHave.remove": "Remove must-have",
   "relics.advisor.part.owned": "Part owned",
-  "relics.advisor.part.building": "In foundry",
-  "relics.advisor.advanceableOnly": "Hide sets with no relic to open"
+  "relics.advisor.advanceableOnly": "Hide sets with no relic to open",
+  "overlay.riven.weapon.verdict.strong": "Sought-after weapon",
+  "overlay.riven.weapon.verdict.decent": "Decent value",
+  "overlay.riven.weapon.verdict.weak": "Low demand",
+  "overlay.riven.weapon.verdict.transmute": "Transmute fodder",
+  "overlay.riven.weapon.verdict.unknown": "Not enough data",
+  "overlay.riven.weapon.disposition": "Disposition {dots} ({value})",
+  "overlay.riven.weapon.market": "Typical {median}p (low {low}p, high {high}p) · {listings}",
+  "overlay.riven.weapon.marketLoading": "Loading market prices...",
+  "overlay.riven.weapon.listings": "{count} listings",
+  "overlay.riven.weapon.listingsCapped": "{count}+ listings",
+  "overlay.riven.weapon.note": "Buyout prices asked on warframe.market, not completed sales."
 }

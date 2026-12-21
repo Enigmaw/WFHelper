@@ -2756,6 +2756,16 @@
   "relics.advisor.mustHave.add": "Als Pflicht markieren",
   "relics.advisor.mustHave.remove": "Pflicht-Markierung entfernen",
   "relics.advisor.part.owned": "Teil vorhanden",
-  "relics.advisor.part.building": "In der Schmiede",
-  "relics.advisor.advanceableOnly": "Sets ohne passendes Relikt ausblenden"
+  "relics.advisor.advanceableOnly": "Sets ohne passendes Relikt ausblenden",
+  "overlay.riven.weapon.verdict.strong": "Begehrte Waffe",
+  "overlay.riven.weapon.verdict.decent": "Solider Wert",
+  "overlay.riven.weapon.verdict.weak": "Geringe Nachfrage",
+  "overlay.riven.weapon.verdict.transmute": "Zum Transmutieren",
+  "overlay.riven.weapon.verdict.unknown": "Zu wenig Daten",
+  "overlay.riven.weapon.disposition": "Disposition {dots} ({value})",
+  "overlay.riven.weapon.market": "Üblich {median}p (niedrig {low}p, hoch {high}p) · {listings}",
+  "overlay.riven.weapon.marketLoading": "Marktpreise werden geladen...",
+  "overlay.riven.weapon.listings": "{count} Angebote",
+  "overlay.riven.weapon.listingsCapped": "{count}+ Angebote",
+  "overlay.riven.weapon.note": "Sofortkaufpreise auf warframe.market, keine abgeschlossenen Verkäufe."
 }

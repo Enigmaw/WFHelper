@@ -1,0 +1,645 @@
+diff --git a/config/shared/ipcChannels.ts b/config/shared/ipcChannels.ts
+index 5db067f..6e2093c 100644
+--- a/config/shared/ipcChannels.ts
++++ b/config/shared/ipcChannels.ts
+@@ -177,6 +177,7 @@ export const RIVEN_GRADING_INITIAL = "riven-grading-initial";
+ export const RIVEN_GRADING_ROLL = "riven-grading-roll";
+ export const RIVEN_BEST_ATTRIBUTES = "riven-best-attributes";
+ export const RIVEN_SIMILAR_LISTINGS = "riven-similar-listings";
++export const RIVEN_WEAPON_SUMMARY = "riven-weapon-summary";
+ export const RIVEN_SET_SIMILAR_AUCTIONS = "riven-set-similar-auctions";
+ export const RIVEN_SIMILAR_AUCTIONS = "riven-similar-auctions";
+ export const RIVEN_RESCAN_REQUEST = "riven-rescan-request";
+diff --git a/ipc/overlayI18n.ts b/ipc/overlayI18n.ts
+index 9a23dbb..574323f 100644
+--- a/ipc/overlayI18n.ts
++++ b/ipc/overlayI18n.ts
+@@ -106,6 +106,17 @@ const OVERLAY_MESSAGE_KEYS = [
+   "overlay.trade.tradeFinished",
+   "overlay.trade.unknownItem",
+   "overlay.window.trade",
++  "overlay.riven.weapon.verdict.strong",
++  "overlay.riven.weapon.verdict.decent",
++  "overlay.riven.weapon.verdict.weak",
++  "overlay.riven.weapon.verdict.transmute",
++  "overlay.riven.weapon.verdict.unknown",
++  "overlay.riven.weapon.disposition",
++  "overlay.riven.weapon.market",
++  "overlay.riven.weapon.marketLoading",
++  "overlay.riven.weapon.listings",
++  "overlay.riven.weapon.listingsCapped",
++  "overlay.riven.weapon.note",
+   "rivens.detail.similarOnWfm",
+   "rivens.detail.auctionsChip",
+   "rivens.detail.auctionsChipTitle",
+diff --git a/ipc/rivenOverlayIpc.ts b/ipc/rivenOverlayIpc.ts
+index 378aed0..d530d7e 100644
+--- a/ipc/rivenOverlayIpc.ts
++++ b/ipc/rivenOverlayIpc.ts
+@@ -31,6 +31,7 @@ import * as rivenGrading from "../services/rivenGrading";
+ import * as rivenDataSvc from "../services/rivenData";
+ import * as rivenBestAttributes from "../services/rivenBestAttributes";
+ import * as wfmRivenSearch from "../services/wfmRivenSearch";
++import { buildWeaponSummary, summarizeMarket } from "../services/rivenWeaponSummary";
+ import * as warframeStatus from "../services/warframeStatus";
+ import { withScope } from "../services/logger";
+ import { hardenBrowserWindowNavigation } from "../services/windowSecurity";
+@@ -51,6 +52,7 @@ import {
+   RIVEN_GRADING_INITIAL,
+   RIVEN_GRADING_ROLL,
+   RIVEN_BEST_ATTRIBUTES,
++  RIVEN_WEAPON_SUMMARY,
+   RIVEN_SIMILAR_LISTINGS,
+   RIVEN_SIMILAR_AUCTIONS,
+   RIVEN_WEAPON_UPDATE,
+@@ -421,13 +423,23 @@ function sendWeaponEnrichment(): void {
+     if (weaponInfo) sendToRivenWindows(RIVEN_BEST_ATTRIBUTES, weaponInfo);
+   });
+ 
+-  const slug = rivenDataSvc.getRivenFamilySlug(_rivenWeaponName);
++  const weapon = _rivenWeaponName;
++  const disposition = rivenDataSvc.getWeaponDisposition(weapon);
++  // Disposition is local, so it shows at once; the market figures follow.
++  sendToRivenWindows(RIVEN_WEAPON_SUMMARY, buildWeaponSummary(weapon, disposition, null));
++
++  const slug = rivenDataSvc.getRivenFamilySlug(weapon);
+   wfmRivenSearch
+-    .searchSimilarRivens(slug, { limit: 2000 })
+-    .then((listings) => {
++    .searchWeaponMarket(slug)
++    .then(({ listings, cheapestCount }) => {
++      if (_rivenWeaponName !== weapon) return;
+       // The panel shows 30 and may hide bidding auctions, so it gets both views.
+       const pool = wfmRivenSearch.similarListingPool(listings, SIMILAR_LISTING_COUNT);
+       if (pool.length > 0) sendToRivenWindows(RIVEN_SIMILAR_LISTINGS, pool);
++      const market = summarizeMarket(listings, cheapestCount);
++      if (market) {
++        sendToRivenWindows(RIVEN_WEAPON_SUMMARY, buildWeaponSummary(weapon, disposition, market));
++      }
+     })
+     .catch((err) => {
+       log.warn("[WfmRivenSearch] search failed:", String(err));
+diff --git a/preload-riven.ts b/preload-riven.ts
+index d3ff180..0d9d96c 100644
+--- a/preload-riven.ts
++++ b/preload-riven.ts
+@@ -18,6 +18,7 @@ import {
+   RIVEN_GRADING_ROLL,
+   RIVEN_BEST_ATTRIBUTES,
+   RIVEN_SIMILAR_LISTINGS,
++  RIVEN_WEAPON_SUMMARY,
+   RIVEN_SET_SIMILAR_AUCTIONS,
+   RIVEN_SIMILAR_AUCTIONS,
+   RIVEN_RESCAN_REQUEST,
+@@ -80,6 +81,8 @@ contextBridge.exposeInMainWorld("rivenOverlay", {
+     onRivenIpc(RIVEN_BEST_ATTRIBUTES, (_event: unknown, attrs: unknown) => cb(attrs)),
+   onSimilarListings: (cb: (listings: unknown) => void) =>
+     onRivenIpc(RIVEN_SIMILAR_LISTINGS, (_event: unknown, listings: unknown) => cb(listings)),
++  onWeaponSummary: (cb: (summary: unknown) => void) =>
++    onRivenIpc(RIVEN_WEAPON_SUMMARY, (_event: unknown, summary: unknown) => cb(summary)),
+   onSimilarAuctions: (cb: (shown: boolean) => void) =>
+     onRivenIpc(RIVEN_SIMILAR_AUCTIONS, (_event: unknown, shown: unknown) => cb(shown !== false)),
+   getThemeVars: () => ipcRenderer.invoke(OVERLAY_GET_THEME_VARS),
+diff --git a/renderer/riven-overlay.css b/renderer/riven-overlay.css
+index 5f4edbc..fc17808 100644
+--- a/renderer/riven-overlay.css
++++ b/renderer/riven-overlay.css
+@@ -772,3 +772,53 @@ body {
+     transition-duration: 0.01ms !important;
+   }
+ }
++
++/* Weapon summary: is the riven worth keeping for this weapon */
++#weapon-summary {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  padding: 6px 10px;
++  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
++  font-size: 11px;
++  line-height: 1.3;
++}
++
++#weapon-summary.is-hidden {
++  display: none;
++}
++
++#weapon-summary-top {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++}
++
++.weapon-verdict {
++  font-weight: 700;
++  letter-spacing: 0.03em;
++  text-transform: uppercase;
++}
++
++.weapon-verdict.verdict-strong {
++  color: var(--ok);
++}
++
++.weapon-verdict.verdict-decent {
++  color: var(--accent);
++}
++
++.weapon-verdict.verdict-weak {
++  color: var(--warn);
++}
++
++.weapon-verdict.verdict-transmute {
++  color: var(--bad);
++}
++
++.weapon-verdict.verdict-unknown,
++#weapon-dispo,
++#weapon-market {
++  color: var(--text-dim, rgba(255, 255, 255, 0.65));
++}
+diff --git a/renderer/riven-overlay.html b/renderer/riven-overlay.html
+index ee5911b..07987ac 100644
+--- a/renderer/riven-overlay.html
++++ b/renderer/riven-overlay.html
+@@ -34,6 +34,15 @@
+         </div>
+       </div>
+ 
++      <!-- Is the weapon worth keeping a riven for (shown when the weapon is identified) -->
++      <div id="weapon-summary" class="is-hidden">
++        <div id="weapon-summary-top">
++          <span id="weapon-verdict" class="weapon-verdict"></span>
++          <span id="weapon-dispo"></span>
++        </div>
++        <div id="weapon-market"></div>
++      </div>
++
+       <!-- Overall grade (shown when grading data arrives) -->
+       <div id="overall-grade" class="is-hidden">
+         <span id="overall-grade-badge" class="attr-grade-badge">?</span>
+diff --git a/renderer/riven-overlay.js b/renderer/riven-overlay.js
+index 265bbe7..464fd47 100644
+--- a/renderer/riven-overlay.js
++++ b/renderer/riven-overlay.js
+@@ -14,6 +14,7 @@ let _hasDisplayedStats = false;
+ /** Buffered enrichment data - rendered when panel gets stats. */
+ let _pendingBestAttrs = null;
+ let _pendingListings = null;
++let _pendingWeaponSummary = null;
+ let _showAuctions = true;
+ 
+ // Every panel string is rebuilt from this state, so a language change needs no rescan.
+@@ -291,6 +292,65 @@ function fillBestRow(row, names, side, labelKey) {
+   }
+ }
+ 
++const WEAPON_VERDICT_KEYS = {
++  strong: "overlay.riven.weapon.verdict.strong",
++  decent: "overlay.riven.weapon.verdict.decent",
++  weak: "overlay.riven.weapon.verdict.weak",
++  transmute: "overlay.riven.weapon.verdict.transmute",
++  unknown: "overlay.riven.weapon.verdict.unknown",
++};
++
++/** Disposition dots, filled up to the weapon's 1-5 rating. */
++function dispositionDotsText(dots) {
++  return "\u25CF".repeat(dots) + "\u25CB".repeat(5 - dots);
++}
++
++function renderWeaponSummary(summary) {
++  _pendingWeaponSummary = summary;
++  const wrapper = el("weapon-summary");
++  if (!wrapper) return;
++  if (!summary || typeof summary !== "object") {
++    wrapper.classList.add("is-hidden");
++    return;
++  }
++
++  const verdictEl = el("weapon-verdict");
++  const verdict = WEAPON_VERDICT_KEYS[summary.verdict] ? summary.verdict : "unknown";
++  verdictEl.className = "weapon-verdict verdict-" + verdict;
++  verdictEl.textContent = t(WEAPON_VERDICT_KEYS[verdict]);
++
++  const dispoEl = el("weapon-dispo");
++  dispoEl.textContent =
++    typeof summary.dots === "number" && typeof summary.disposition === "number"
++      ? t("overlay.riven.weapon.disposition", {
++          dots: dispositionDotsText(summary.dots),
++          value: summary.disposition.toFixed(2),
++        })
++      : "";
++
++  const marketEl = el("weapon-market");
++  const market = summary.market;
++  if (!market) {
++    marketEl.textContent = t("overlay.riven.weapon.marketLoading");
++  } else {
++    const count = t(
++      market.capped ? "overlay.riven.weapon.listingsCapped" : "overlay.riven.weapon.listings",
++      { count: market.listings },
++    );
++    marketEl.textContent =
++      market.priced > 0
++        ? t("overlay.riven.weapon.market", {
++            median: market.median,
++            low: market.low,
++            high: market.high,
++            listings: count,
++          })
++        : count;
++  }
++  marketEl.title = t("overlay.riven.weapon.note");
++  wrapper.classList.remove("is-hidden");
++}
++
+ function renderBestAttributes(attrs) {
+   _pendingBestAttrs = attrs;
+ 
+@@ -524,6 +584,8 @@ function onSessionStart(weapon) {
+   _hasDisplayedStats = false;
+   _pendingBestAttrs = null;
+   _pendingListings = null;
++  _pendingWeaponSummary = null;
++  el("weapon-summary").classList.add("is-hidden");
+ 
+   el("weapon-name").textContent = weapon || "\u2014";
+   setWeaponWarningVisible(false);
+@@ -648,6 +710,8 @@ function onSessionEnd() {
+   _hasDisplayedStats = false;
+   _pendingBestAttrs = null;
+   _pendingListings = null;
++  _pendingWeaponSummary = null;
++  el("weapon-summary").classList.add("is-hidden");
+   el("overall-grade").classList.add("is-hidden");
+   el("best-attributes").classList.add("is-hidden");
+   el("similar-listings").classList.add("is-hidden");
+@@ -664,6 +728,7 @@ function renderDynamicText() {
+   renderScanningText();
+   renderErrorBanner();
+   renderInteractionHint();
++  if (_pendingWeaponSummary) renderWeaponSummary(_pendingWeaponSummary);
+   // The banner replaces the stat list, so re-rendering stats would resurrect it.
+   const banner = el("error-banner");
+   if (banner && banner.classList.contains("visible")) return;
+@@ -864,6 +929,7 @@ document.addEventListener("DOMContentLoaded", () => {
+   window.rivenOverlay.onGradingRoll((payload) => onGradingRoll(payload));
+   window.rivenOverlay.onBestAttributes((attrs) => renderBestAttributes(attrs));
+   window.rivenOverlay.onSimilarListings((listings) => renderSimilarListings(listings));
++  window.rivenOverlay.onWeaponSummary((summary) => renderWeaponSummary(summary));
+   window.rivenOverlay.onSimilarAuctions((shown) => setShowAuctions(shown));
+ 
+   window.overlayI18n.onApply(renderDynamicText);
+diff --git a/services/rivenWeaponSummary.ts b/services/rivenWeaponSummary.ts
+new file mode 100644
+index 0000000..a11eee5
+--- /dev/null
++++ b/services/rivenWeaponSummary.ts
+@@ -0,0 +1,111 @@
++/** How good a weapon's riven is to keep, from its disposition and WFM asking prices. */
++
++type WeaponVerdict = "strong" | "decent" | "weak" | "transmute" | "unknown";
++
++interface WeaponMarketStats {
++  /** Listings seen; a floor when `capped`. */
++  listings: number;
++  /** WFM returns the cheapest 500 plus the dearest 500, so a big market is cut off. */
++  capped: boolean;
++  /** Listings with a buyout price, the ones the figures come from. */
++  priced: number;
++  low: number;
++  median: number;
++  high: number;
++}
++
++interface WeaponSummary {
++  weapon: string;
++  disposition: number | null;
++  /** Wiki disposition dots, 1 to 5. */
++  dots: number | null;
++  market: WeaponMarketStats | null;
++  verdict: WeaponVerdict;
++}
++
++interface PricedListing {
++  buyoutPrice: number | null;
++}
++
++/** The search returns up to 500 per page; a page this full means more exist. */
++const FULL_PAGE_MIN = 490;
++/** Below this many priced listings the figures are noise, so no verdict. */
++const MIN_PRICED_FOR_VERDICT = 5;
++
++// Platinum asked at the median, by verdict step. Asking prices run above sales,
++// so these sit low; tune them here.
++const MEDIAN_STRONG = 100;
++const MEDIAN_DECENT = 40;
++const MEDIAN_WEAK = 15;
++
++export function dispositionDots(disposition: number | null): number | null {
++  if (disposition == null || !Number.isFinite(disposition) || disposition <= 0) return null;
++  if (disposition < 0.7) return 1;
++  if (disposition < 0.9) return 2;
++  if (disposition <= 1.1) return 3;
++  if (disposition <= 1.3) return 4;
++  return 5;
++}
++
++function percentile(sorted: readonly number[], fraction: number): number {
++  const index = Math.min(
++    sorted.length - 1,
++    Math.max(0, Math.round((sorted.length - 1) * fraction)),
++  );
++  return sorted[index];
++}
++
++function sortedPrices(listings: readonly PricedListing[]): number[] {
++  return listings
++    .map((listing) => listing.buyoutPrice)
++    .filter((price): price is number => typeof price === "number" && price > 0)
++    .sort((a, b) => a - b);
++}
++
++/** `cheapestCount` is how many leading listings came from the price-ascending page. */
++export function summarizeMarket(
++  listings: readonly PricedListing[],
++  cheapestCount: number,
++): WeaponMarketStats | null {
++  if (listings.length === 0) return null;
++  const capped = cheapestCount >= FULL_PAGE_MIN;
++  const all = sortedPrices(listings);
++  if (all.length === 0) {
++    return { listings: listings.length, capped, priced: 0, low: 0, median: 0, high: 0 };
++  }
++  // In a capped market the middle of the union is meaningless (cheap end plus
++  // dear end), so the typical price comes from the cheap page alone.
++  const typical = capped ? sortedPrices(listings.slice(0, cheapestCount)) : all;
++  const base = typical.length > 0 ? typical : all;
++  return {
++    listings: listings.length,
++    capped,
++    priced: all.length,
++    low: percentile(base, 0.25),
++    median: percentile(base, 0.5),
++    high: percentile(all, 0.9),
++  };
++}
++
++function weaponVerdict(dots: number | null, market: WeaponMarketStats | null): WeaponVerdict {
++  if (!market || market.priced < MIN_PRICED_FOR_VERDICT) return "unknown";
++  let score = 0;
++  if (market.median >= MEDIAN_STRONG) score = 3;
++  else if (market.median >= MEDIAN_DECENT) score = 2;
++  else if (market.median >= MEDIAN_WEAK) score = 1;
++  if (dots != null && dots >= 4) score += 1;
++  if (dots != null && dots <= 2) score -= 1;
++  if (score >= 3) return "strong";
++  if (score === 2) return "decent";
++  if (score === 1) return "weak";
++  return "transmute";
++}
++
++export function buildWeaponSummary(
++  weapon: string,
++  disposition: number | null,
++  market: WeaponMarketStats | null,
++): WeaponSummary {
++  const dots = dispositionDots(disposition);
++  return { weapon, disposition, dots, market, verdict: weaponVerdict(dots, market) };
++}
+diff --git a/services/wfmRivenSearch.ts b/services/wfmRivenSearch.ts
+index 1ffbc8a..da89ef7 100644
+--- a/services/wfmRivenSearch.ts
++++ b/services/wfmRivenSearch.ts
+@@ -30,6 +30,8 @@ const MAX_CACHE_ENTRIES = 50;
+ interface CacheEntry {
+   listings: WfmRivenListing[];
+   timestamp: number;
++  /** Listings that came from the price-ascending page, which leads the list. */
++  cheapestCount: number;
+ }
+ 
+ const _cache = new Map<string, CacheEntry>();
+@@ -114,6 +116,31 @@ export function rivenStatSearchParams(
+   return params;
+ }
+ 
++function searchCacheKey(
++  weaponSlug: string,
++  fullCoverage: boolean,
++  posStats: readonly string[],
++  negStats: readonly string[],
++): string {
++  return [
++    weaponSlug,
++    fullCoverage ? "full" : "quick",
++    ...[...posStats].sort(),
++    "|",
++    ...[...negStats].sort(),
++  ].join(",");
++}
++
++/** Every listing the quick search finds for a weapon, with how many of them are
++ *  the price-ascending page (a page near 500 means the market is bigger). */
++export async function searchWeaponMarket(
++  weaponSlug: string,
++): Promise<{ listings: WfmRivenListing[]; cheapestCount: number }> {
++  const listings = await searchSimilarRivens(weaponSlug, { limit: 2000 });
++  const entry = _cache.get(searchCacheKey(weaponSlug, false, [], []));
++  return { listings, cheapestCount: entry?.cheapestCount ?? listings.length };
++}
++
+ /** Split capped large result sets by polarity and sort direction for full coverage. */
+ export async function searchSimilarRivens(
+   weaponSlug: string,
+@@ -132,13 +159,7 @@ export async function searchSimilarRivens(
+   const fullCoverage = opts?.fullCoverage === true;
+ 
+   // Coverage is part of the cache key so a quick result can't satisfy a full one.
+-  const cacheKey = [
+-    weaponSlug,
+-    fullCoverage ? "full" : "quick",
+-    ...posStats.sort(),
+-    "|",
+-    ...negStats.sort(),
+-  ].join(",");
++  const cacheKey = searchCacheKey(weaponSlug, fullCoverage, posStats, negStats);
+ 
+   // Check cache
+   const cached = _cache.get(cacheKey);
+@@ -192,7 +213,11 @@ export async function searchSimilarRivens(
+     }
+ 
+     // Cache the full result
+-    _cache.set(cacheKey, { listings: allListings, timestamp: Date.now() });
++    _cache.set(cacheKey, {
++      listings: allListings,
++      timestamp: Date.now(),
++      cheapestCount: quickAuctions.length,
++    });
+     pruneCache();
+ 
+     log.info(`[WfmRivenSearch] Found ${allListings.length} auctions for "${weaponSlug}"`);
+diff --git a/src/components/relics/RelicTargetsPanel.svelte b/src/components/relics/RelicTargetsPanel.svelte
+index 448590f..9017389 100644
+--- a/src/components/relics/RelicTargetsPanel.svelte
++++ b/src/components/relics/RelicTargetsPanel.svelte
+@@ -32,7 +32,7 @@
+   const PART_STATE_KEY: Record<Exclude<PartPlanState, "missing">, string> = {
+     owned: "relics.advisor.part.owned",
+     blueprint: "common.blueprintOwnedNotBuilt",
+-    building: "relics.advisor.part.building",
++    building: "overlay.reward.inFoundry",
+   };
+ 
+   const TIER_KEY = {
+diff --git a/src/i18n/de.json b/src/i18n/de.json
+index b002d28..562fc35 100644
+--- a/src/i18n/de.json
++++ b/src/i18n/de.json
+@@ -2756,6 +2756,16 @@
+   "relics.advisor.mustHave.add": "Als Pflicht markieren",
+   "relics.advisor.mustHave.remove": "Pflicht-Markierung entfernen",
+   "relics.advisor.part.owned": "Teil vorhanden",
+-  "relics.advisor.part.building": "In der Schmiede",
+-  "relics.advisor.advanceableOnly": "Sets ohne passendes Relikt ausblenden"
++  "relics.advisor.advanceableOnly": "Sets ohne passendes Relikt ausblenden",
++  "overlay.riven.weapon.verdict.strong": "Begehrte Waffe",
++  "overlay.riven.weapon.verdict.decent": "Solider Wert",
++  "overlay.riven.weapon.verdict.weak": "Geringe Nachfrage",
++  "overlay.riven.weapon.verdict.transmute": "Zum Transmutieren",
++  "overlay.riven.weapon.verdict.unknown": "Zu wenig Daten",
++  "overlay.riven.weapon.disposition": "Disposition {dots} ({value})",
++  "overlay.riven.weapon.market": "Üblich {median}p (niedrig {low}p, hoch {high}p) · {listings}",
++  "overlay.riven.weapon.marketLoading": "Marktpreise werden geladen...",
++  "overlay.riven.weapon.listings": "{count} Angebote",
++  "overlay.riven.weapon.listingsCapped": "{count}+ Angebote",
++  "overlay.riven.weapon.note": "Sofortkaufpreise auf warframe.market, keine abgeschlossenen Verkäufe."
+ }
+diff --git a/src/i18n/en.json b/src/i18n/en.json
+index c1041c5..bd7cd08 100644
+--- a/src/i18n/en.json
++++ b/src/i18n/en.json
+@@ -2776,6 +2776,16 @@
+   "relics.advisor.mustHave.add": "Mark as must-have",
+   "relics.advisor.mustHave.remove": "Remove must-have",
+   "relics.advisor.part.owned": "Part owned",
+-  "relics.advisor.part.building": "In foundry",
+-  "relics.advisor.advanceableOnly": "Hide sets with no relic to open"
++  "relics.advisor.advanceableOnly": "Hide sets with no relic to open",
++  "overlay.riven.weapon.verdict.strong": "Sought-after weapon",
++  "overlay.riven.weapon.verdict.decent": "Decent value",
++  "overlay.riven.weapon.verdict.weak": "Low demand",
++  "overlay.riven.weapon.verdict.transmute": "Transmute fodder",
++  "overlay.riven.weapon.verdict.unknown": "Not enough data",
++  "overlay.riven.weapon.disposition": "Disposition {dots} ({value})",
++  "overlay.riven.weapon.market": "Typical {median}p (low {low}p, high {high}p) · {listings}",
++  "overlay.riven.weapon.marketLoading": "Loading market prices...",
++  "overlay.riven.weapon.listings": "{count} listings",
++  "overlay.riven.weapon.listingsCapped": "{count}+ listings",
++  "overlay.riven.weapon.note": "Buyout prices asked on warframe.market, not completed sales."
+ }
+diff --git a/src/i18n/zh.json b/src/i18n/zh.json
+index 93d0a59..78ef182 100644
+--- a/src/i18n/zh.json
++++ b/src/i18n/zh.json
+@@ -2756,6 +2756,16 @@
+   "relics.advisor.mustHave.add": "标记为必备",
+   "relics.advisor.mustHave.remove": "取消必备标记",
+   "relics.advisor.part.owned": "已有部件",
+-  "relics.advisor.part.building": "铸造中",
+-  "relics.advisor.advanceableOnly": "隐藏没有可开遗物的套装"
++  "relics.advisor.advanceableOnly": "隐藏没有可开遗物的套装",
++  "overlay.riven.weapon.verdict.strong": "抢手武器",
++  "overlay.riven.weapon.verdict.decent": "价值尚可",
++  "overlay.riven.weapon.verdict.weak": "需求较低",
++  "overlay.riven.weapon.verdict.transmute": "适合嬗变",
++  "overlay.riven.weapon.verdict.unknown": "数据不足",
++  "overlay.riven.weapon.disposition": "倾向 {dots}（{value}）",
++  "overlay.riven.weapon.market": "常见 {median}p（低 {low}p，高 {high}p）· {listings}",
++  "overlay.riven.weapon.marketLoading": "正在加载市场价格...",
++  "overlay.riven.weapon.listings": "{count} 条挂单",
++  "overlay.riven.weapon.listingsCapped": "{count}+ 条挂单",
++  "overlay.riven.weapon.note": "warframe.market 上的一口价挂单价，并非成交价。"
+ }
+diff --git a/tests/main/rivenWeaponSummary.test.ts b/tests/main/rivenWeaponSummary.test.ts
+new file mode 100644
+index 0000000..6801332
+--- /dev/null
++++ b/tests/main/rivenWeaponSummary.test.ts
+@@ -0,0 +1,75 @@
++import { describe, expect, it } from "vitest";
++
++import {
++  buildWeaponSummary,
++  dispositionDots,
++  summarizeMarket,
++} from "../../services/rivenWeaponSummary";
++
++const listing = (buyoutPrice: number | null) => ({ buyoutPrice });
++const prices = (values: Array<number | null>) => values.map(listing);
++
++describe("dispositionDots", () => {
++  it("follows the wiki bands", () => {
++    expect(dispositionDots(0.55)).toBe(1);
++    expect(dispositionDots(0.85)).toBe(2);
++    expect(dispositionDots(1.0)).toBe(3);
++    expect(dispositionDots(1.2)).toBe(4);
++    expect(dispositionDots(1.55)).toBe(5);
++    expect(dispositionDots(null)).toBeNull();
++  });
++});
++
++describe("summarizeMarket", () => {
++  it("reads low, typical and high from the buyout prices", () => {
++    const market = summarizeMarket(prices([10, 20, 30, 40, 50, 60, 70, 80, 90, 100, null]), 11);
++    expect(market).toMatchObject({ listings: 11, capped: false, priced: 10, median: 60 });
++    expect(market?.low).toBeLessThan(market?.median ?? 0);
++    expect(market?.high).toBeGreaterThan(market?.median ?? 0);
++  });
++
++  it("takes the typical price from the cheap page when the market is cut off", () => {
++    const cheap = Array.from({ length: 500 }, (_, i) => 10 + (i % 20));
++    const dear = Array.from({ length: 500 }, () => 900);
++    const market = summarizeMarket(prices([...cheap, ...dear]), 500);
++    expect(market?.capped).toBe(true);
++    expect(market?.median).toBeLessThan(40);
++    expect(market?.high).toBe(900);
++  });
++
++  it("returns null without listings and no figures without buyouts", () => {
++    expect(summarizeMarket([], 0)).toBeNull();
++    expect(summarizeMarket(prices([null, null]), 2)).toMatchObject({ priced: 0, median: 0 });
++  });
++});
++
++describe("buildWeaponSummary", () => {
++  const market = (median: number, priced = 50) => ({
++    listings: priced,
++    capped: false,
++    priced,
++    low: median / 2,
++    median,
++    high: median * 2,
++  });
++
++  it("calls a pricey high-disposition weapon strong", () => {
++    expect(buildWeaponSummary("Soma", 1.35, market(120)).verdict).toBe("strong");
++  });
++
++  it("marks a cheap low-disposition weapon as transmute fodder", () => {
++    expect(buildWeaponSummary("Skana", 0.6, market(12)).verdict).toBe("transmute");
++  });
++
++  it("lets disposition move a borderline price up or down", () => {
++    expect(buildWeaponSummary("A", 1.2, market(20)).verdict).toBe("decent");
++    expect(buildWeaponSummary("B", 0.8, market(20)).verdict).toBe("transmute");
++  });
++
++  it("withholds a verdict on thin data or no market", () => {
++    expect(buildWeaponSummary("C", 1.0, market(200, 3)).verdict).toBe("unknown");
++    const noMarket = buildWeaponSummary("D", 1.0, null);
++    expect(noMarket.verdict).toBe("unknown");
++    expect(noMarket.dots).toBe(3);
++  });
++});
