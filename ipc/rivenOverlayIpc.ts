@@ -488,7 +488,8 @@ function sendWeaponEnrichment(): void {
       const market = summarizeMarket(result.listings, result.cheapestCount ?? result.listings.length);
       if (market) {
         sendToRivenWindows(RIVEN_WEAPON_SUMMARY, buildWeaponSummary(weapon, disposition, market));
-      }    })
+      }
+    })
     .catch((err) => {
       log.warn("[WfmRivenSearch] search failed:", String(err));
     });

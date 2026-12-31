@@ -199,7 +199,7 @@ export async function searchWeaponMarket(
   if (result.status !== "ok") return result;
   const entry = _cache.get(searchCacheKey(weaponSlug, false, [], []));
   return { ...result, cheapestCount: entry?.cheapestCount ?? result.listings.length };
-}}
+}
 
 /** Split capped large result sets by polarity and sort direction for full coverage. */
 export async function searchSimilarRivens(
